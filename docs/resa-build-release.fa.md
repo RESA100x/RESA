@@ -4,6 +4,10 @@
 سند جمع شده: پیش‌نیازها، دستورها، مسیر خروجی‌ها، کلید امضای اندروید،
 ورک‌فلوهای گیت‌هاب و خطاهای رایج.
 
+> **وضعیت اندروید: متوقف.** تا وقتی نسخهٔ موبایل کامل و قابل اجرا نشده، هیچ
+> APK ساخته یا منتشر نمی‌شود و شاخهٔ `mobile` روی گیت‌هاب وجود ندارد. بخش‌های
+> اندروید این سند فقط برای روزی است که کار روی موبایل از سر گرفته شود.
+
 ## ۱) پیش‌نیازها
 
 **ویندوز (دسکتاپ)**
@@ -120,16 +124,18 @@ src-tauri\gen\android\app\build\outputs\apk\arm64\release\app-arm64-release.apk
 
 ## ۶) CI و انتشار
 
-**`ci.yml`** — روی push به `main`/`mobile` و روی PR: `npm ci` →
+**`ci.yml`** — روی push به `main` و روی PR: `npm ci` →
 `version:check` → `tsc --noEmit` → `npm test`. نام job: `test`.
 
 **`release.yml`** — روی push به `main` یا اجرای دستی از تب Actions:
 
 1. نسخه را تعیین و در manifestها می‌نویسد، notes انگلیسی از کامیت‌ها می‌سازد.
 2. ویندوز: `npm run tauri build` + `SHA256SUMS.txt`.
-3. اندروید: نصب JDK/NDK، نوشتن keystore از Secrets، بیلد arm64، بررسی امضا،
-   کپی به `artifacts/RESA-<version>-arm64.apk` و افزودن هش به `SHA256SUMS.txt`.
-4. انتشار Release با تگ `v<version>` و فایل‌های exe/msi/apk/SHA256SUMS.
+3. انتشار Release با تگ `v<version>` و فایل‌های exe/msi/SHA256SUMS.
+
+مرحلهٔ اندروید فعلاً از ورک‌فلو حذف شده است؛ برای برگرداندنش همان مراحل قبلی
+(JDK/NDK، keystore از Secrets، بیلد arm64 و افزودن APK به فایل‌های Release) را
+دوباره اضافه کنید.
 
 Secrets لازم (یک‌بار تنظیم شده‌اند):
 
@@ -143,7 +149,7 @@ Secrets لازم (یک‌بار تنظیم شده‌اند):
 `LLM_API_KEY` اختیاری است؛ اگر نباشد notes همان فهرست کامیت‌ها می‌شود.
 
 **محافظت شاخه‌ها:** `main` بدون force-push و بدون حذف، با status check اجباری
-`test`؛ `mobile` فقط بدون حذف.
+`test`. شاخهٔ `mobile` حذف شده و فعلاً وجود ندارد.
 
 ## ۷) خطاهای رایج
 
@@ -154,4 +160,4 @@ Secrets لازم (یک‌بار تنظیم شده‌اند):
 | `Failed to install ... INSTALL_FAILED_UPDATE_INCOMPATIBLE` | APK با کلید دیگری امضا شده؛ نسخهٔ قبلی را حذف کنید |
 | Gradle به `dl.google.com` وصل نمی‌شود | روی این شبکه میرور Aliyun لازم است (پیش‌فرض روشن)؛ در CI با `RESA_GRADLE_MIRROR=0` خاموش می‌شود |
 | `version:check` قرمز | یکی از پنج manifest دستی عوض شده؛ `node scripts/version-sync.mjs` یا مقدار درست را برگردانید |
-| Release ساخته نشد | job اندروید fail شده؛ لاگ `Build Android APK` را ببینید و بعد دوباره push/rerun کنید |
+| Release ساخته نشد | لاگ job `release` را ببینید (بیلد ویندوز یا ساخت notes) و بعد دوباره push/rerun کنید |
