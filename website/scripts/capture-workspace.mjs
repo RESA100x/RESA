@@ -2,7 +2,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SHOWCASE_SLIDES, screenshotPath } from './showcase-scenes.mjs';
+import { SHOWCASE_SLIDES, getSceneOpenWidget, screenshotPath } from './showcase-scenes.mjs';
 import { CAPTURE_TIME, captureTimezone, createShowcaseFixture, createFixtureBackend } from './showcase-fixtures.mjs';
 
 const assets = fileURLToPath(new URL('../assets/', import.meta.url));
@@ -48,6 +48,19 @@ async function assertSceneReady(page, fixture) {
       const logo = frame.locator('img');
       await expect(logo).toHaveCount(1);
       await expect.poll(() => logo.evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
+    } else if (id === 'plants') {
+      await expect(frame.getByTestId('plants-scroll')).toBeVisible();
+      await expect(frame.getByText(fixture.plants[0].name, { exact: true }).first()).toBeVisible();
+    } else if (id === 'library') {
+      await expect(frame.locator('[data-testid="book-spotlight"], [data-testid="library-tile"]').first()).toBeVisible();
+    } else if (id === 'lessons') {
+      await expect(frame.locator('.lessons-board, [data-testid="lessons-tile"]').first()).toBeVisible();
+    } else if (id === 'finance') {
+      await expect(frame.locator('.finance-board, [data-testid="finance-tile"]').first()).toBeVisible();
+    } else if (id === 'phonebook') {
+      await expect(frame.getByTestId('phonebook-tile')).toBeVisible();
+    } else if (id === 'meetings') {
+      await expect(frame.getByTestId('meetings-tile')).toBeVisible();
     }
   }
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -64,10 +77,15 @@ async function assertSceneReady(page, fixture) {
 // headless shell is unavailable (offline or restricted networks).
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
 const browser = await chromium.launch(executablePath ? { executablePath } : {});
+const ALL_LANGUAGES = ['zh', 'en', 'fa'];
+const languages = (process.env.NOWLY_CAPTURE_LANGUAGES ?? ALL_LANGUAGES.join(','))
+  .split(',').map((value) => value.trim()).filter((value) => ALL_LANGUAGES.includes(value));
+const sceneIds = (process.env.NOWLY_CAPTURE_SCENES ?? SHOWCASE_SLIDES.map(([id]) => id).join(','))
+  .split(',').map((value) => value.trim()).filter(Boolean);
 try {
-  for (const language of ['zh', 'en', 'fa']) {
+  for (const language of languages) {
     await mkdir(path.join(assets, 'screenshots', language), { recursive: true });
-    for (const [sceneId] of SHOWCASE_SLIDES) {
+    for (const sceneId of sceneIds) {
       const fixture = createShowcaseFixture(sceneId, language);
       fixture.logoBytes = [...await readFile(new URL('../../public/logo.png', import.meta.url))];
       const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, locale: language === 'zh' ? 'zh-CN' : language === 'fa' ? 'fa-IR' : 'en-US', timezoneId: captureTimezone(language), colorScheme: 'light', reducedMotion: 'reduce' });
@@ -103,6 +121,27 @@ try {
         await page.clock.setFixedTime(new Date(CAPTURE_TIME));
         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
         await assertSceneReady(page, fixture);
+        const openWidget = getSceneOpenWidget(sceneId);
+        if (openWidget) {
+          const frame = page.locator(`[data-widget-id="${openWidget}"]`);
+          await frame.locator('button').first().click();
+          await expect(page.getByRole('dialog')).toBeVisible();
+          if (openWidget === 'phonebook') {
+            await expect(page.getByTestId('phonebook-scroll')).toBeVisible();
+            // The directory is filled with fictional demo rows; phone numbers,
+            // extensions, e-mail addresses and birthdays are blurred anyway so
+            // no personal-looking field is legible in the published README.
+            await page.addStyleTag({
+              content: '.phonebook-row__phone,.phonebook-row__extension,.phonebook-row__birthday,.phonebook-row__note{filter:blur(4px);user-select:none}'
+            });
+            await expect
+              .poll(() => page.locator('.phonebook-row__phone').first().evaluate((element) => getComputedStyle(element).filter))
+              .toContain('blur');
+          } else if (openWidget === 'meetings') {
+            await expect(page.locator('.meetings-list')).toBeVisible();
+          }
+          await page.waitForTimeout(250);
+        }
         errors.push(...await page.evaluate(() => window.__showcaseIpcErrors));
         if (errors.length) throw new Error(errors.join('\n'));
         await page.mouse.move(0, 0);

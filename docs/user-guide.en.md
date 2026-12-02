@@ -1,6 +1,6 @@
 # RESA user guide
 
-[简体中文](user-guide.zh.md) · [Product overview](../README.md) · [Privacy and data](privacy-and-data.en.md)
+[简体中文](user-guide.zh.md) · [Product overview](../README.en.md) · [Privacy and data](privacy-and-data.en.md)
 
 ## Start with your day
 

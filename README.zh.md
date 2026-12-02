@@ -1,6 +1,6 @@
 # RESA · 此刻，你的 Windows 个人工作桌面
 
-[English](README.md) | 简体中文
+[فارسی](README.md) | [English](README.en.md) | 简体中文
 
 为自己的这一天，留一张桌面。RESA 把日程、任务、记录和时间放在可以自由组织的工作区里，面向在 Windows 上工作、学习和独立交付的人。可以像普通窗口一样使用，也可以放到桌面图标之后，通过 RESA Bar 随时查看提醒、打开快捷工具。
 

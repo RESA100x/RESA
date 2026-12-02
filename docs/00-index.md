@@ -2,7 +2,7 @@
 
 ## 产品与使用 / Product and usage
 
-- 产品介绍：[中文](../README.zh.md) / [English](../README.md)
+- 产品介绍：[中文](../README.zh.md) / [English](../README.en.md) / [فارسی](../README.md)
 - [产品定义与源码事实核对](product-definition.md)
 - 用户指南（含既有详细说明、限制与开发警告）：[中文](user-guide.zh.md) / [English](user-guide.en.md)
 - 隐私与数据（含 AI、Google/Microsoft/ICS、存储与联网边界）：[中文](privacy-and-data.zh.md) / [English](privacy-and-data.en.md)

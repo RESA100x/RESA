@@ -45,7 +45,7 @@ The initial request includes entered text, up to 12 recent user/assistant messag
 
 ## 文档入口 / Reading paths
 
-- [中文产品介绍](../README.zh.md) / [English overview](../README.md)
+- [中文产品介绍](../README.zh.md) / [English overview](../README.en.md) / [فارسی](../README.md)
 - [中文用户指南](user-guide.zh.md) / [English user guide](user-guide.en.md)
 - [中文隐私与数据](privacy-and-data.zh.md) / [Privacy and data](privacy-and-data.en.md)
 - [文档索引](00-index.md)
