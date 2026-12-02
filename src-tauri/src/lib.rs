@@ -43,6 +43,8 @@ mod recurrence;
 mod reminders;
 mod remote_events;
 mod reports;
+mod finance;
+mod lessons;
 mod rrule_bridge;
 mod rrule_engine;
 #[cfg(not(target_os = "android"))]
@@ -965,6 +967,22 @@ fn run_desktop() {
             books::update_book,
             books::delete_book,
             books::read_book_cover,
+            lessons::list_lessons,
+            lessons::create_lesson,
+            lessons::update_lesson,
+            lessons::delete_lesson,
+            lessons::log_lesson_recurrence,
+            lessons::list_lesson_taxonomy,
+            lessons::create_lesson_taxonomy,
+            lessons::update_lesson_taxonomy,
+            lessons::delete_lesson_taxonomy,
+            finance::list_finance_entries,
+            finance::create_finance_entry,
+            finance::update_finance_entry,
+            finance::delete_finance_entry,
+            finance::add_finance_payment,
+            finance::update_finance_payment,
+            finance::delete_finance_payment,
             contacts::list_contacts,
             contacts::create_contact,
             contacts::update_contact,
@@ -1577,6 +1595,22 @@ fn run_mobile() {
             books::update_book,
             books::delete_book,
             books::read_book_cover,
+            lessons::list_lessons,
+            lessons::create_lesson,
+            lessons::update_lesson,
+            lessons::delete_lesson,
+            lessons::log_lesson_recurrence,
+            lessons::list_lesson_taxonomy,
+            lessons::create_lesson_taxonomy,
+            lessons::update_lesson_taxonomy,
+            lessons::delete_lesson_taxonomy,
+            finance::list_finance_entries,
+            finance::create_finance_entry,
+            finance::update_finance_entry,
+            finance::delete_finance_entry,
+            finance::add_finance_payment,
+            finance::update_finance_payment,
+            finance::delete_finance_payment,
             contacts::list_contacts,
             contacts::create_contact,
             contacts::update_contact,

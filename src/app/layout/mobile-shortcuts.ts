@@ -6,6 +6,7 @@ import {
   Droplets,
   FolderOpen,
   History,
+  Lightbulb,
   Phone,
   Search,
   Settings,
@@ -13,6 +14,7 @@ import {
   SquareKanban,
   Text,
   UserCircle,
+  Wallet,
   type AppIcon
 } from '../../components/icons';
 
@@ -27,6 +29,8 @@ export type MobileShortcutId =
   | 'meetings'
   | 'projects'
   | 'library'
+  | 'lessons'
+  | 'finance'
   | 'reports'
   | 'archive'
   | 'time'
@@ -53,6 +57,8 @@ export const SHORTCUT_CATALOG: MobileShortcutEntry[] = [
   { id: 'meetings', labelKey: 'widget.meetings.name', icon: UserCircle },
   { id: 'projects', labelKey: 'widget.projects.name', icon: FolderOpen },
   { id: 'library', labelKey: 'widget.library.name', icon: Book },
+  { id: 'lessons', labelKey: 'widget.lessons.name', icon: Lightbulb },
+  { id: 'finance', labelKey: 'widget.finance.name', icon: Wallet },
   { id: 'reports', labelKey: 'widget.reports.name', icon: BarChart3 },
   { id: 'archive', labelKey: 'widget.archive.name', icon: History },
   { id: 'time', labelKey: 'widget.time.name', icon: Clock3 },

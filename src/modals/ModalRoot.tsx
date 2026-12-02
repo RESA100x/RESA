@@ -17,6 +17,8 @@ import { TaskSettingsDialog } from '../tasks/TaskSettingsDialog';
 import { MeetingDialog } from '../meetings/MeetingDialog';
 import { ContactCardDialog } from '../phonebook/ContactCardDialog';
 import { LibraryModalHost } from '../library/LibraryModalHost';
+import { LessonModalHost } from '../lessons/LessonModalHost';
+import { FinanceModalHost } from '../finance/FinanceModalHost';
 import { isEventWritable } from '../calendar/calendar-model';
 import { effectiveWeekStart } from '../lib/date';
 import type { Task } from '../tasks/task-model';
@@ -101,6 +103,14 @@ export function ModalRoot({
           if (event.taskId) {
             const task = workspace.workspace.data.tasks.find((item) => item.id === event.taskId);
             if (task) onChangeModal({ type:'workspace-task-edit', task, trigger, parentDate:date });
+            return;
+          }
+          if (event.lessonId) {
+            onChangeModal({ type: 'lesson-card', lessonId: event.lessonId, trigger });
+            return;
+          }
+          if (event.financeId) {
+            onChangeModal({ type: 'finance-card', financeId: event.financeId, trigger });
             return;
           }
           onChangeModal(event.subscriptionId && !isEventWritable(event)
@@ -210,6 +220,12 @@ export function ModalRoot({
     ) : null}
     {modal.type === 'book-card' ? (
       <LibraryModalHost bookId={modal.bookId} onClose={onClose} />
+    ) : null}
+    {modal.type === 'lesson-card' ? (
+      <LessonModalHost lessonId={modal.lessonId} onClose={onClose} />
+    ) : null}
+    {modal.type === 'finance-card' ? (
+      <FinanceModalHost entryId={modal.financeId} onClose={onClose} />
     ) : null}
   </>;
 }

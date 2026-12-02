@@ -21,6 +21,8 @@ export type ModalState =
   | { type: 'meeting-edit'; meetingId: string | null; trigger: HTMLElement | null }
   | { type: 'contact-card'; contactId: string; trigger: HTMLElement | null }
   | { type: 'book-card'; bookId: string; trigger: HTMLElement | null }
+  | { type: 'lesson-card'; lessonId: string; trigger: HTMLElement | null }
+  | { type: 'finance-card'; financeId: string; trigger: HTMLElement | null }
   | { type: 'task-open'; taskId: string; trigger: HTMLElement | null }
   | null;
 

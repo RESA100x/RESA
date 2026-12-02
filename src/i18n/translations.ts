@@ -11,19 +11,21 @@ import { ja } from './locales/ja';
 import { ko } from './locales/ko';
 import { zhHant } from './locales/zh-Hant';
 import { fa } from './locales/fa';
+import { lessonsFinance } from './locales/lessons-finance';
 
 // Flat key -> string dictionaries per language. Keys use dot-namespaces by
 // feature for readability. Interpolation uses `{name}` placeholders resolved by
 // the `t()` helper.
 export const translations: Record<Language, Record<string, string>> = {
-  fa: { ...fa, ...nativeErrorTranslations.fa },
-  fr: { ...fr, ...nativeErrorTranslations.fr },
-  es: { ...es, ...nativeErrorTranslations.es },
-  ja: { ...ja, ...nativeErrorTranslations.ja },
-  ko: { ...ko, ...nativeErrorTranslations.ko },
-  'zh-Hant': { ...zhHant, ...nativeErrorTranslations['zh-Hant'] },
+  fa: { ...fa, ...lessonsFinance.fa, ...nativeErrorTranslations.fa },
+  fr: { ...fr, ...lessonsFinance.fr, ...nativeErrorTranslations.fr },
+  es: { ...es, ...lessonsFinance.es, ...nativeErrorTranslations.es },
+  ja: { ...ja, ...lessonsFinance.ja, ...nativeErrorTranslations.ja },
+  ko: { ...ko, ...lessonsFinance.ko, ...nativeErrorTranslations.ko },
+  'zh-Hant': { ...zhHant, ...lessonsFinance['zh-Hant'], ...nativeErrorTranslations['zh-Hant'] },
   zh: {
     ...nativeErrorTranslations.zh,
+    ...lessonsFinance.zh,
     ...timeTranslations.zh,
     ...timeBarTranslations.zh,
     ...supplemental.zh,
@@ -2060,6 +2062,7 @@ export const translations: Record<Language, Record<string, string>> = {
   },
   en: {
     ...nativeErrorTranslations.en,
+    ...lessonsFinance.en,
     ...timeTranslations.en,
     ...timeBarTranslations.en,
     ...supplemental.en,

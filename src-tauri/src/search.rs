@@ -213,6 +213,58 @@ pub fn search(
         .map_err(CommandError::database)?;
     hits.extend(contacts);
 
+    // Lessons are searched by their takeaway, the story behind it and the tags,
+    // so "pricing" finds the lesson even when the title says something else.
+    let lessons = connection
+        .prepare(
+            "SELECT id,title,summary,body,review_at FROM lessons
+              WHERE title LIKE ?1 ESCAPE '\\' OR summary LIKE ?1 ESCAPE '\\'
+                 OR body LIKE ?1 ESCAPE '\\' OR tags LIKE ?1 ESCAPE '\\'
+              ORDER BY is_pinned DESC, updated_at DESC LIMIT ?2",
+        )
+        .map_err(CommandError::database)?
+        .query_map(params![pattern, limit as i64], |row| {
+            let summary: String = row.get(2)?;
+            let body: String = row.get(3)?;
+            Ok(SearchHit {
+                kind: "lesson".into(),
+                id: row.get(0)?,
+                title: row.get(1)?,
+                snippet: snippet(if summary.trim().is_empty() { &body } else { &summary }),
+                date: row.get(4)?,
+            })
+        })
+        .map_err(CommandError::database)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(CommandError::database)?;
+    hits.extend(lessons);
+
+    // The ledger is found by the person's name first, then by the note.
+    let finance = connection
+        .prepare(
+            "SELECT id,party_name,title,notes,COALESCE(due_date, issue_date) FROM finance_entries
+              WHERE party_name LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\'
+                 OR notes LIKE ?1 ESCAPE '\\' OR tags LIKE ?1 ESCAPE '\\'
+              ORDER BY updated_at DESC LIMIT ?2",
+        )
+        .map_err(CommandError::database)?
+        .query_map(params![pattern, limit as i64], |row| {
+            let party: String = row.get(1)?;
+            let title: String = row.get(2)?;
+            let notes: String = row.get(3)?;
+            Ok(SearchHit {
+                kind: "finance".into(),
+                id: row.get(0)?,
+                title: if title.trim().is_empty() { party } else { format!("{party} · {title}") },
+                snippet: snippet(&notes),
+                date: row.get(4)?,
+            })
+        })
+        .map_err(CommandError::database)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(CommandError::database)?;
+    hits.extend(finance);
+
     Ok(hits)
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CalendarDays, FileText, ListCheck, Phone, Plus, Search, Settings, SquareKanban, UserCircle } from '../components/icons';
+import { CalendarDays, FileText, Lightbulb, ListCheck, Phone, Plus, Search, Settings, SquareKanban, UserCircle, Wallet } from '../components/icons';
 import { t } from '../i18n';
 import type { SearchHit } from '../lib/search';
 import './command-palette.css';
@@ -36,6 +36,8 @@ function HitIcon({ kind }: { kind: SearchHit['kind'] }) {
   if (kind === 'event') return <CalendarDays aria-hidden="true" />;
   if (kind === 'task') return <SquareKanban aria-hidden="true" />;
   if (kind === 'contact') return <Phone aria-hidden="true" />;
+  if (kind === 'lesson') return <Lightbulb aria-hidden="true" />;
+  if (kind === 'finance') return <Wallet aria-hidden="true" />;
   return <FileText aria-hidden="true" />;
 }
 
@@ -43,6 +45,8 @@ function hitKindLabel(kind: SearchHit['kind']) {
   if (kind === 'event') return t('commandPalette.kindEvent');
   if (kind === 'task') return t('commandPalette.kindTask');
   if (kind === 'contact') return t('commandPalette.kindContact');
+  if (kind === 'lesson') return t('commandPalette.kindLesson');
+  if (kind === 'finance') return t('commandPalette.kindFinance');
   return t('commandPalette.kindNote');
 }
 

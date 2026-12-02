@@ -8,6 +8,7 @@ import {
   FolderOpen,
   History,
   LayoutGrid,
+  Lightbulb,
   Mosaic,
   Pencil,
   Phone,
@@ -17,6 +18,7 @@ import {
   SquareKanban,
   Text,
   UserCircle,
+  Wallet,
   X,
   type AppIcon
 } from '../../components/icons';
@@ -49,6 +51,8 @@ const MORE_MODULES: Tab[] = [
   { id: 'meetings', label: t('widget.meetings.name'), icon: UserCircle },
   { id: 'projects', label: t('widget.projects.name'), icon: FolderOpen },
   { id: 'library', label: t('widget.library.name'), icon: Book },
+  { id: 'lessons', label: t('widget.lessons.name'), icon: Lightbulb },
+  { id: 'finance', label: t('widget.finance.name'), icon: Wallet },
   { id: 'reports', label: t('widget.reports.name'), icon: BarChart3 },
   { id: 'archive', label: t('widget.archive.name'), icon: History },
   { id: 'time', label: t('widget.time.name'), icon: Clock3 },

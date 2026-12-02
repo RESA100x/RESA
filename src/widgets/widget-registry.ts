@@ -88,7 +88,7 @@ export const timeDefinition: WidgetDefinition = {
 };
 
 export function buildDefinitions(): WidgetDefinition[] {
-  return [...builtinDefinitions, kanbanDefinition, timeDefinition, stickersDefinition, plantsDefinition, phonebookDefinition, libraryDefinition, reportsDefinition, archiveDefinition, projectsDefinition, meetingsDefinition, ...extensionDefinitions];
+  return [...builtinDefinitions, kanbanDefinition, timeDefinition, stickersDefinition, plantsDefinition, phonebookDefinition, libraryDefinition, reportsDefinition, archiveDefinition, projectsDefinition, meetingsDefinition, lessonsDefinition, financeDefinition, ...extensionDefinitions];
 }
 
 // Meetings is a launcher too: the cell carries the next-meeting count, the
@@ -184,6 +184,28 @@ export const stickersDefinition: WidgetDefinition = {
   minW: 2,
   minH: 2,
   default: { x: 0, y: 0, w: 4, h: 3 }
+};
+
+// Lessons learned and the money ledger are launchers: one cell, one glyph, and
+// the whole archive / ledger opens in a dialog.
+export const lessonsDefinition: WidgetDefinition = {
+  id: 'lessons',
+  get name() { return t('widget.lessons.name'); },
+  get description() { return t('widget.lessons.desc'); },
+  category: 'builtin',
+  minW: 1,
+  minH: 1,
+  default: { x: 0, y: 0, w: 1, h: 1 }
+};
+
+export const financeDefinition: WidgetDefinition = {
+  id: 'finance',
+  get name() { return t('widget.finance.name'); },
+  get description() { return t('widget.finance.desc'); },
+  category: 'builtin',
+  minW: 1,
+  minH: 1,
+  default: { x: 0, y: 0, w: 1, h: 1 }
 };
 
 // The default layout the app ships with (built-in modules tiling the grid).

@@ -4,9 +4,11 @@ type TipProps = {
   content: string;
   children: ReactElement<{ 'aria-describedby'?: string; onBlur?: React.FocusEventHandler; onFocus?: React.FocusEventHandler; onKeyDown?: React.KeyboardEventHandler; onMouseEnter?: React.MouseEventHandler; onMouseLeave?: React.MouseEventHandler }>;
   align?: 'center' | 'end';
+  /** Let a long hint wrap instead of running off the edge of the panel. */
+  wrap?: boolean;
 };
 
-export function Tip({ content, children, align = 'center' }: TipProps) {
+export function Tip({ content, children, align = 'center', wrap = false }: TipProps) {
   const generatedId = useId();
   const [visible, setVisible] = useState(false);
   const [escapeDismissed, setEscapeDismissed] = useState(false);
@@ -22,7 +24,7 @@ export function Tip({ content, children, align = 'center' }: TipProps) {
     onKeyDown: (event) => { children.props.onKeyDown?.(event); if (event.key === 'Escape') { setVisible(false); setEscapeDismissed(true); } }
   });
   return (
-    <span className={`tip tip--${align}`} onMouseEnter={show} onMouseLeave={hide}>
+    <span className={`tip tip--${align}${wrap ? ' tip--wrap' : ''}`} onMouseEnter={show} onMouseLeave={hide}>
       {child}
       {visible ? <span id={generatedId} className="tip__bubble" role="tooltip">{content}</span> : null}
     </span>

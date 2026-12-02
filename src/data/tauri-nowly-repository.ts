@@ -29,6 +29,16 @@ function plantWrite<T>(operation: Promise<T>): Promise<T> {
   });
 }
 
+// Modules whose rows surface on the calendar (birthdays, review dates, due
+// payments) keep their own hook instance in the calendar host. A write in a
+// dialog must therefore announce itself so every window reloads its copy.
+function moduleWrite<T>(event: string, operation: Promise<T>): Promise<T> {
+  return invalidating(operation).then(result => {
+    void emit(event).catch(() => undefined);
+    return result;
+  });
+}
+
 // A contact row that predates the current schema (or arrives from a hand-edited
 // backup) can be missing fields the directory reads, and one short row would
 // otherwise take the whole module down. Fill the gaps at the boundary, so the
@@ -124,22 +134,38 @@ export const tauriNowlyRepository: NowlyRepository = {
   deletePlant: (id) => plantWrite(invoke('delete_plant', { id })),
   waterPlant: (id, wateredAt) => plantWrite(invoke('water_plant', { id, wateredAt })),
   listBooks: () => invoke('list_books'),
-  createBook: (draft) => invalidating(invoke('create_book', { draft })),
-  updateBook: (id, draft) => invalidating(invoke('update_book', { id, draft })),
-  deleteBook: (id) => invalidating(invoke('delete_book', { id })),
+  createBook: (draft) => moduleWrite('books-changed', invoke('create_book', { draft })),
+  updateBook: (id, draft) => moduleWrite('books-changed', invoke('update_book', { id, draft })),
+  deleteBook: (id) => moduleWrite('books-changed', invoke('delete_book', { id })),
   readBookCover: (id) => invoke('read_book_cover', { id }),
+  listLessons: () => invoke('list_lessons'),
+  createLesson: (draft) => moduleWrite('lessons-changed', invoke('create_lesson', { draft })),
+  updateLesson: (id, draft) => moduleWrite('lessons-changed', invoke('update_lesson', { id, draft })),
+  deleteLesson: (id) => moduleWrite('lessons-changed', invoke('delete_lesson', { id })),
+  logLessonRecurrence: (id) => moduleWrite('lessons-changed', invoke('log_lesson_recurrence', { id })),
+  listLessonTaxonomy: () => invoke('list_lesson_taxonomy'),
+  createLessonTaxonomy: (draft) => moduleWrite('lessons-changed', invoke('create_lesson_taxonomy', { draft })),
+  updateLessonTaxonomy: (id, draft) => moduleWrite('lessons-changed', invoke('update_lesson_taxonomy', { id, draft })),
+  deleteLessonTaxonomy: (id) => moduleWrite('lessons-changed', invoke('delete_lesson_taxonomy', { id })),
+  listFinanceEntries: () => invoke('list_finance_entries'),
+  createFinanceEntry: (draft) => moduleWrite('finance-changed', invoke('create_finance_entry', { draft })),
+  updateFinanceEntry: (id, draft) => moduleWrite('finance-changed', invoke('update_finance_entry', { id, draft })),
+  deleteFinanceEntry: (id) => moduleWrite('finance-changed', invoke('delete_finance_entry', { id })),
+  addFinancePayment: (entryId, draft) => moduleWrite('finance-changed', invoke('add_finance_payment', { entryId, draft })),
+  updateFinancePayment: (paymentId, draft) => moduleWrite('finance-changed', invoke('update_finance_payment', { paymentId, draft })),
+  deleteFinancePayment: (paymentId) => moduleWrite('finance-changed', invoke('delete_finance_payment', { paymentId })),
   listMeetings: () => invoke('list_meetings'),
-  saveMeeting: (id, draft) => invalidating(invoke('save_meeting', { id, draft })),
-  deleteMeeting: (id) => invalidating(invoke('delete_meeting', { id })),
+  saveMeeting: (id, draft) => moduleWrite('meetings-changed', invoke('save_meeting', { id, draft })),
+  deleteMeeting: (id) => moduleWrite('meetings-changed', invoke('delete_meeting', { id })),
   exportMeeting: (id, path) => invoke('export_meeting', { id, path }),
   listContacts: () => invoke<Contact[]>('list_contacts').then((rows) => rows.map(contactRow)),
-  createContact: (draft) => invalidating(invoke<Contact>('create_contact', { draft }).then(contactRow)),
-  updateContact: (id, draft) => invalidating(invoke<Contact>('update_contact', { id, draft }).then(contactRow)),
-  deleteContact: (id) => invalidating(invoke('delete_contact', { id })),
+  createContact: (draft) => moduleWrite('contacts-changed', invoke<Contact>('create_contact', { draft }).then(contactRow)),
+  updateContact: (id, draft) => moduleWrite('contacts-changed', invoke<Contact>('update_contact', { id, draft }).then(contactRow)),
+  deleteContact: (id) => moduleWrite('contacts-changed', invoke('delete_contact', { id })),
   exportContacts: (path) => invoke('export_contacts', { path }),
-  importContacts: (path, commit) => invalidating(invoke('import_contacts', { path, commit })),
+  importContacts: (path, commit) => moduleWrite('contacts-changed', invoke('import_contacts', { path, commit })),
   exportContactsVcard: (path) => invoke('export_contacts_vcard', { path }),
-  importContactsVcard: (path, commit) => invalidating(invoke('import_contacts_vcard', { path, commit })),
+  importContactsVcard: (path, commit) => moduleWrite('contacts-changed', invoke('import_contacts_vcard', { path, commit })),
   listContactCategories: () => invoke('list_contact_categories'),
   createContactCategory: (draft) => invalidating(invoke('create_contact_category', { draft })),
   updateContactCategory: (id, draft) => invalidating(invoke('update_contact_category', { id, draft })),

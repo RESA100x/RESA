@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { useNowlyRepository } from '../data/RepositoryContext';
 import { t } from '../i18n';
 import type { Book, BookDraft } from './book-model';
@@ -43,6 +44,23 @@ export function useBooks() {
   const loadBooks = useCallback(() => readBooks(false), [readBooks]);
 
   useEffect(() => { void loadBooks(); }, [loadBooks]);
+
+  // Book dates surface on the calendar from another hook instance; reload when
+  // a book is saved anywhere in the app.
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    void listen('books-changed', () => void readBooks(true))
+      .then((remove) => {
+        if (cancelled) remove();
+        else stop = remove;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [readBooks]);
 
   const createBook = useCallback(async (draft: BookDraft) => {
     const write = repository.createBook;

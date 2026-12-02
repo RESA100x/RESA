@@ -25,6 +25,13 @@ import type { Attachment } from '../lib/attachment';
 import type { Note, NoteDraft } from '../notes/notes-model';
 import type { Plant, PlantDraft } from '../plants/plant-model';
 import type { Book, BookDraft } from '../library/book-model';
+import type {
+  Lesson,
+  LessonDraft,
+  LessonTaxonomy,
+  LessonTaxonomyDraft
+} from '../lessons/lesson-model';
+import type { FinanceEntry, FinanceEntryDraft, FinancePaymentDraft } from '../finance/finance-model';
 import type { Meeting, MeetingDraft, MeetingExportSummary } from '../meetings/meeting-model';
 import type {
   Contact,
@@ -166,6 +173,25 @@ export type NowlyRepository = {
   updateBook?(id: string, draft: BookDraft): Promise<Book>;
   deleteBook?(id: string): Promise<void>;
   readBookCover?(id: string): Promise<string | null>;
+  // Lessons learned: the takeaway, its source and the review date.
+  listLessons?(): Promise<Lesson[]>;
+  createLesson?(draft: LessonDraft): Promise<Lesson>;
+  updateLesson?(id: string, draft: LessonDraft): Promise<Lesson>;
+  deleteLesson?(id: string): Promise<void>;
+  logLessonRecurrence?(id: string): Promise<Lesson>;
+  // Categories and sources the person added beyond the built-in ones.
+  listLessonTaxonomy?(): Promise<LessonTaxonomy[]>;
+  createLessonTaxonomy?(draft: LessonTaxonomyDraft): Promise<LessonTaxonomy>;
+  updateLessonTaxonomy?(id: string, draft: LessonTaxonomyDraft): Promise<LessonTaxonomy>;
+  deleteLessonTaxonomy?(id: string): Promise<void>;
+  // Money owed and money lent: entries plus their payment history.
+  listFinanceEntries?(): Promise<FinanceEntry[]>;
+  createFinanceEntry?(draft: FinanceEntryDraft): Promise<FinanceEntry>;
+  updateFinanceEntry?(id: string, draft: FinanceEntryDraft): Promise<FinanceEntry>;
+  deleteFinanceEntry?(id: string): Promise<void>;
+  addFinancePayment?(entryId: string, draft: FinancePaymentDraft): Promise<FinanceEntry>;
+  updateFinancePayment?(paymentId: string, draft: FinancePaymentDraft): Promise<FinanceEntry>;
+  deleteFinancePayment?(paymentId: string): Promise<FinanceEntry>;
   // 会议协调：会议 + 参会人（通讯录联系人）+ 议程 / 跟进事项。
   listMeetings?(): Promise<Meeting[]>;
   saveMeeting?(id: string | null, draft: MeetingDraft): Promise<Meeting>;

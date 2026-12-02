@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { useNowlyRepository } from '../data/RepositoryContext';
 import { t } from '../i18n';
 import type { Contact, ContactDraft, ContactsExportSummary, ContactsImportSummary } from './contact-model';
@@ -46,6 +47,23 @@ export function useContacts() {
   const loadContacts = useCallback(() => readContacts(false), [readContacts]);
 
   useEffect(() => { void loadContacts(); }, [loadContacts]);
+
+  // The calendar host keeps its own copy of the directory; a save in the phone
+  // book must reach it so birthdays appear without a restart.
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    void listen('contacts-changed', () => void readContacts(true))
+      .then((remove) => {
+        if (cancelled) remove();
+        else stop = remove;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [readContacts]);
 
   const createContact = useCallback(async (draft: ContactDraft) => {
     const write = repository.createContact;

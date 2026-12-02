@@ -32,6 +32,12 @@ type CategorySelectProps<T extends CategoryLike = Category> = {
   onDelete: (id: string) => Promise<void>;
   disabled?: boolean;
   hideLabel?: boolean;
+  // Lessons must always carry a category, so their picker drops "none".
+  allowNone?: boolean;
+  // Built-in rows are translated and cannot be renamed or removed.
+  lockedIds?: readonly string[];
+  // Sources are plain names; hiding the dot keeps them from looking like tags.
+  showColor?: boolean;
   // Escape and outside-click on the delete confirmation should not close the
   // host dialog; hosts can react to this to hand over focus/escape handling.
   onOverlayOpenChange?: (open: boolean) => void;
@@ -71,6 +77,9 @@ export function CategorySelect<T extends CategoryLike = Category>({
   onDelete,
   disabled = false,
   hideLabel = false,
+  allowNone = true,
+  lockedIds = [],
+  showColor = true,
   onOverlayOpenChange
 }: CategorySelectProps<T>) {
   const listboxId = useId();
@@ -239,7 +248,7 @@ export function CategorySelect<T extends CategoryLike = Category>({
         onKeyDown={handleKeyDown}
       >
         <span className="select-value">
-          {selected ? <span className="select-dot" style={{ background: selected.color }} aria-hidden="true" /> : null}
+          {selected && showColor ? <span className="select-dot" style={{ background: selected.color }} aria-hidden="true" /> : null}
           {selected ? selected.name : <span className="category-select__placeholder">{t('category.none')}</span>}
         </span>
         <ChevronDown aria-hidden="true" />
@@ -279,15 +288,17 @@ export function CategorySelect<T extends CategoryLike = Category>({
                 onChange={(event) => setDraftName(event.target.value)}
                 onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void submitEditor(); } }}
               />
-              <ColorPicker
-                legend={t('category.colorLegend')}
-                name={`${id}-color`}
-                value={draftColor}
-                presets={categoryColorPresets()}
-                recentColors={[]}
-                disabled={busy}
-                onChange={setDraftColor}
-              />
+              {showColor ? (
+                <ColorPicker
+                  legend={t('category.colorLegend')}
+                  name={`${id}-color`}
+                  value={draftColor}
+                  presets={categoryColorPresets()}
+                  recentColors={[]}
+                  disabled={busy}
+                  onChange={setDraftColor}
+                />
+              ) : null}
               {formError ? <div role="alert" className="dialog-error">{formError}</div> : null}
               <div className="category-select__editor-actions">
                 <button type="button" className="good-button" disabled={busy} onClick={resetEditor}>{t('common.cancel')}</button>
@@ -299,16 +310,18 @@ export function CategorySelect<T extends CategoryLike = Category>({
           ) : (
             <>
               <div className="select-listbox" role="listbox" aria-labelledby={`${id}-label`}>
-                <button
-                  type="button"
-                  className="select-option"
-                  role="option"
-                  aria-selected={value === ''}
-                  onClick={() => choose('')}
-                >
-                  <span className="select-value category-select__none">{t('category.none')}</span>
-                  {value === '' ? <Check aria-hidden="true" /> : null}
-                </button>
+                {allowNone ? (
+                  <button
+                    type="button"
+                    className="select-option"
+                    role="option"
+                    aria-selected={value === ''}
+                    onClick={() => choose('')}
+                  >
+                    <span className="select-value category-select__none">{t('category.none')}</span>
+                    {value === '' ? <Check aria-hidden="true" /> : null}
+                  </button>
+                ) : null}
                 {categories.map((category) => (
                   <div key={category.id} className={`category-select__row${category.id === value ? ' is-selected' : ''}`}>
                     <button
@@ -319,19 +332,23 @@ export function CategorySelect<T extends CategoryLike = Category>({
                       onClick={() => choose(category.id)}
                     >
                       <span className="select-value">
-                        <span className="select-dot" style={{ background: category.color }} aria-hidden="true" />
+                        {showColor ? (
+                          <span className="select-dot" style={{ background: category.color }} aria-hidden="true" />
+                        ) : null}
                         {category.name}
                       </span>
                       {category.id === value ? <Check aria-hidden="true" /> : null}
                     </button>
-                    <span className="category-select__row-tools">
-                      <button type="button" className="good-icon-button" aria-label={t('category.edit', { name: category.name })} onClick={() => beginEdit(category)}>
-                        <Pencil aria-hidden="true" />
-                      </button>
-                      <button type="button" className="good-icon-button" aria-label={t('category.delete', { name: category.name })} onClick={() => setConfirmDelete(category)}>
-                        <Trash2 aria-hidden="true" />
-                      </button>
-                    </span>
+                    {lockedIds.includes(category.id) ? null : (
+                      <span className="category-select__row-tools">
+                        <button type="button" className="good-icon-button" aria-label={t('category.edit', { name: category.name })} onClick={() => beginEdit(category)}>
+                          <Pencil aria-hidden="true" />
+                        </button>
+                        <button type="button" className="good-icon-button" aria-label={t('category.delete', { name: category.name })} onClick={() => setConfirmDelete(category)}>
+                          <Trash2 aria-hidden="true" />
+                        </button>
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>

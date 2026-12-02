@@ -166,6 +166,37 @@ button:disabled { cursor: default; opacity: .65; }
 .tip { position: relative; display: inline-flex; }
 .tip__bubble { position: absolute; z-index: 80; top: calc(100% + 10px); left: 50%; padding: 4px 12px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); color: var(--text-strong); background: var(--bg-surface); box-shadow: var(--shadow-tooltip); font-size: 0.95rem; font-weight: 500; line-height: 1.5; white-space: nowrap; pointer-events: none; transform: translateX(-50%); }
 .tip--end .tip__bubble { right: 0; left: auto; transform: none; }
+.tip--wrap .tip__bubble { width: max-content; max-width: 240px; white-space: normal; text-align: start; line-height: 1.6; }
+.info-hint {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: help;
+}
+.info-hint:hover,
+.info-hint:focus-visible { color: var(--color-primary); outline: none; }
+.info-hint__bubble {
+  position: fixed;
+  z-index: 300;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-tooltip);
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.8;
+  text-align: start;
+  pointer-events: none;
+}
 .topbar-time { color: var(--text-strong); font-size: 1.075rem; font-weight: 600; }
 .workspace { position: relative; z-index: 1; min-width: 0; min-height: 0; padding: 24px 36px 36px; display: flex; }
 /* Opt-in multi-monitor wallpaper: one absolute slice per monitor inside the

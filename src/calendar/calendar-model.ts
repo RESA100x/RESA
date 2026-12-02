@@ -114,6 +114,11 @@ export type CalendarEvent = {
   // Set when this chip is a library date (purchase reminder, reading target or
   // loan return). It opens the book card and is never dragged or edited here.
   bookId?: string | null;
+  // Set when this chip is a lesson's review date. Read-only like the others:
+  // it opens the lesson archive focused on that lesson.
+  lessonId?: string | null;
+  // Set when this chip is a debt/receivable due date. It opens the ledger.
+  financeId?: string | null;
   // Non-null when this event comes from a read-only calendar subscription; the
   // value is the source subscription id. Local events are always null.
   subscriptionId: string | null;

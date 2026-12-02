@@ -39,6 +39,12 @@ import { StickersWidget } from '../stickers/StickersWidget';
 import { PlantsWidget } from '../plants/PlantsWidget';
 import { PhonebookWidget } from '../phonebook/PhonebookWidget';
 import { LibraryWidget } from '../library/LibraryWidget';
+import { LessonsWidget } from '../lessons/LessonsWidget';
+import { FinanceWidget } from '../finance/FinanceWidget';
+import { useLessons } from '../lessons/useLessons';
+import { useFinance } from '../finance/useFinance';
+import { lessonCalendarChips } from '../lessons/lesson-model';
+import { financeCalendarChips } from '../finance/finance-model';
 import { useContacts } from '../phonebook/useContacts';
 import { bookCalendarChips } from '../library/calendar-chips';
 import { useBooks } from '../library/useBooks';
@@ -156,6 +162,8 @@ function AppContent() {
   const meetingsFeature = useMeetings();
   const phonebook = useContacts();
   const library = useBooks();
+  const lessonsFeature = useLessons();
+  const financeFeature = useFinance();
   const notesView = useNotesView();
   const refreshEvents = useCallback(() => eventsFeature.retryEvents(), [eventsFeature]);
   const events = eventsFeature.events.data;
@@ -273,9 +281,55 @@ function AppContent() {
         occurrenceStartAt: null,
         isOverridden: false,
         subscriptionId: null
+      })),
+      ...lessonCalendarChips(lessonsFeature.lessons.data).map((chip) => ({
+        id: chip.id,
+        lessonId: chip.lessonId,
+        title: chip.title,
+        startAt: `${chip.date}T00:00`,
+        endAt: `${chip.date}T23:59`,
+        allDay: true,
+        category: '',
+        color: chip.color,
+        note: '',
+        reminders: [],
+        createdAt: '',
+        updatedAt: '',
+        recurrence: null,
+        startTz: null,
+        endTz: null,
+        rrule: null,
+        seriesId: null,
+        seriesStartAt: null,
+        occurrenceStartAt: null,
+        isOverridden: false,
+        subscriptionId: null
+      })),
+      ...financeCalendarChips(financeFeature.entries.data).map((chip) => ({
+        id: chip.id,
+        financeId: chip.financeId,
+        title: chip.title,
+        startAt: `${chip.date}T00:00`,
+        endAt: `${chip.date}T23:59`,
+        allDay: true,
+        category: '',
+        color: chip.color,
+        note: '',
+        reminders: [],
+        createdAt: '',
+        updatedAt: '',
+        recurrence: null,
+        startTz: null,
+        endTz: null,
+        rrule: null,
+        seriesId: null,
+        seriesStartAt: null,
+        occurrenceStartAt: null,
+        isOverridden: false,
+        subscriptionId: null
       }))
     ];
-  }, [events, meetingsFeature.meetings.data, taskWorkspace.data.tasks, phonebook.contacts.data, library.books.data, eventsFeature.year, localeTag()]);
+  }, [events, meetingsFeature.meetings.data, taskWorkspace.data.tasks, phonebook.contacts.data, library.books.data, lessonsFeature.lessons.data, financeFeature.entries.data, eventsFeature.year, localeTag()]);
   const notes = notesFeature.notes.data;
   const [modal, setModal] = useState<ModalState>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -361,6 +415,8 @@ function AppContent() {
   modules.plants = <PlantsWidget readOnly={windowMode === 'wallpaper' || isSwitchingWindowMode} />;
   modules.phonebook = <PhonebookWidget readOnly={windowMode === 'wallpaper' || isSwitchingWindowMode} mobile={mobileShell} />;
   modules.library = <LibraryWidget readOnly={windowMode === 'wallpaper' || isSwitchingWindowMode} mobile={mobileShell} />;
+  modules.lessons = <LessonsWidget readOnly={windowMode === 'wallpaper' || isSwitchingWindowMode} mobile={mobileShell} />;
+  modules.finance = <FinanceWidget readOnly={windowMode === 'wallpaper' || isSwitchingWindowMode} mobile={mobileShell} />;
     modules.reports = <ReportsWidget readOnly={windowMode === 'wallpaper' || isSwitchingWindowMode} mobile={mobileShell} />;
     modules.archive = <ArchiveWidget readOnly={windowMode === 'wallpaper' || isSwitchingWindowMode} mobile={mobileShell} />;
     modules.projects = <ProjectsWidget readOnly={windowMode === 'wallpaper' || isSwitchingWindowMode} mobile={mobileShell} />;
@@ -388,6 +444,14 @@ function AppContent() {
         onOpenEvent={(event) => {
           if (event.bookId) {
             openModalInForeground({ type: 'book-card', bookId: event.bookId, trigger: null });
+            return;
+          }
+          if (event.lessonId) {
+            openModalInForeground({ type: 'lesson-card', lessonId: event.lessonId, trigger: null });
+            return;
+          }
+          if (event.financeId) {
+            openModalInForeground({ type: 'finance-card', financeId: event.financeId, trigger: null });
             return;
           }
           if (event.contactId) {
@@ -536,6 +600,8 @@ function AppContent() {
       void eventsFeature.refreshEvents();
       void refreshWorkspace();
       void notesFeature.refreshNotes();
+      void lessonsFeature.reload();
+      void financeFeature.reload();
       return;
     }
     if (kind === 'event') void eventsFeature.refreshEvents();
@@ -545,6 +611,8 @@ function AppContent() {
     }
     if (kind === 'task') void refreshWorkspace();
     if (kind === 'note') void notesFeature.refreshNotes();
+    if (kind === 'lesson') void lessonsFeature.reload();
+    if (kind === 'finance') void financeFeature.reload();
   };
   useEffect(() => {
     let disposed = false;
@@ -647,6 +715,14 @@ function AppContent() {
     if (hit.kind === 'note') {
       const note = notes.find((item) => item.id === hit.id);
       if (note) openModalInForeground({ type: 'note-edit', note, trigger: null });
+      return;
+    }
+    if (hit.kind === 'lesson') {
+      openModalInForeground({ type: 'lesson-card', lessonId: hit.id, trigger: null });
+      return;
+    }
+    if (hit.kind === 'finance') {
+      openModalInForeground({ type: 'finance-card', financeId: hit.id, trigger: null });
       return;
     }
     const event = events.find((item) => item.id === hit.id);

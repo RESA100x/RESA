@@ -65,6 +65,10 @@ pub const ENTITIES: &[EntitySpec] = &[
     EntitySpec { name: "plants", id_expr: "id", key_columns: &["id"], clocked: true },
     EntitySpec { name: "focus_sessions", id_expr: "id", key_columns: &["id"], clocked: false },
     EntitySpec { name: "custom_templates", id_expr: "id", key_columns: &["id"], clocked: true },
+    EntitySpec { name: "lessons", id_expr: "id", key_columns: &["id"], clocked: true },
+    EntitySpec { name: "lesson_taxonomy", id_expr: "id", key_columns: &["id"], clocked: true },
+    EntitySpec { name: "finance_entries", id_expr: "id", key_columns: &["id"], clocked: true },
+    EntitySpec { name: "finance_payments", id_expr: "id", key_columns: &["id"], clocked: true },
 ];
 
 /// A workspace may be missing a module's tables entirely (an older build

@@ -210,6 +210,10 @@ const MIGRATIONS: &[(i64, Migration)] = &[
     (58, migration_58_sync_all_modules),
     (59, migration_59_profile_and_vault),
     (60, migration_60_task_delegation),
+    (61, migration_61_lessons_and_finance),
+    (62, migration_62_finance_loans),
+    (63, migration_63_lessons_upgrade),
+    (64, migration_64_lesson_taxonomy),
 ];
 
 // Rebuilding `tasks` drops the old table; with foreign keys on, that would
@@ -1281,6 +1285,9 @@ const SYNCED_TABLES: &[(&str, &str)] = &[
     ("meeting_items", "{row}.id"),
     ("books", "{row}.id"),
     ("plants", "{row}.id"),
+    ("lessons", "{row}.id"),
+    ("finance_entries", "{row}.id"),
+    ("finance_payments", "{row}.id"),
     ("focus_sessions", "{row}.id"),
     ("custom_templates", "{row}.id"),
 ];
@@ -1434,6 +1441,63 @@ fn migration_60_task_delegation(transaction: &Transaction<'_>) -> Result<()> {
         ))?;
     }
     Ok(())
+}
+
+/// Lessons learned and the money ledger. Both modules ship their own tables and
+/// both join the sync outbox here, because migration 58 (which wires every
+/// table generically) has already run on existing databases.
+fn migration_61_lessons_and_finance(transaction: &Transaction<'_>) -> Result<()> {
+    crate::lessons::migrate(transaction)?;
+    crate::finance::migrate(transaction)?;
+    for &(name, id_expr) in SYNCED_TABLES {
+        if !matches!(name, "lessons" | "finance_entries" | "finance_payments")
+            || !table_exists(transaction, name)?
+        {
+            continue;
+        }
+        for (op, row, kind) in [
+            ("INSERT", "NEW", "upsert"),
+            ("UPDATE", "NEW", "upsert"),
+            ("DELETE", "OLD", "delete"),
+        ] {
+            transaction.execute_batch(&format!(
+                "CREATE TRIGGER IF NOT EXISTS sync_{name}_{trigger} AFTER {op} ON {name}
+                 WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
+                 BEGIN
+                    INSERT INTO sync_outbox(entity, record_id, op, changed_at)
+                    VALUES ('{name}', {expr}, '{kind}', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                    ON CONFLICT(entity, record_id) DO UPDATE
+                       SET op = '{kind}', changed_at = excluded.changed_at;
+                 END;",
+                trigger = op.to_lowercase(),
+                expr = id_expr.replace("{row}", row),
+            ))?;
+        }
+        transaction.execute_batch(&format!(
+            "INSERT OR IGNORE INTO sync_outbox(entity, record_id, op, changed_at)
+             SELECT '{name}', {expr}, 'upsert', updated_at FROM {name};",
+            expr = id_expr.replace("{row}.", ""),
+        ))?;
+    }
+    Ok(())
+}
+
+/// The ledger gained loans: a type, an instalment count and a per-instalment
+/// amount. Existing rows stay simple one-off amounts, which is exactly what
+/// they were.
+fn migration_62_finance_loans(transaction: &Transaction<'_>) -> Result<()> {
+    crate::finance::upgrade(transaction)
+}
+
+/// Lessons gained a lifecycle, a repeat counter, an action checklist and a
+/// linked contact.
+fn migration_63_lessons_upgrade(transaction: &Transaction<'_>) -> Result<()> {
+    crate::lessons::upgrade(transaction)
+}
+
+/// Lessons gained user-defined categories and sources.
+fn migration_64_lesson_taxonomy(transaction: &Transaction<'_>) -> Result<()> {
+    crate::lessons::upgrade_taxonomy(transaction)
 }
 
 fn migration_7_module_state(transaction: &Transaction<'_>) -> Result<()> {
