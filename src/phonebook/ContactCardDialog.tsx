@@ -16,6 +16,7 @@ import {
 } from './contact-model';
 import { useContacts } from './useContacts';
 import { useContactCategories } from './useContactCategories';
+import { EntityLinks } from '../workspace/EntityLinks';
 import './contact-card.css';
 
 type ContactCardDialogProps = {
@@ -489,6 +490,8 @@ export function ContactCardDialog({
               </ul>
             )}
           </section>
+
+          <EntityLinks entityType="contact" entityId={contact.id} />
         </div>
       ) : null}
     </Dialog>

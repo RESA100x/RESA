@@ -1,4 +1,4 @@
-import { Download, Plus, Trash2, X } from '../components/icons';
+import { Download, Plus, Sparkles, Trash2, X } from '../components/icons';
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { save } from '@tauri-apps/plugin-dialog';
 import { Dialog } from '../components/Dialog';
@@ -6,14 +6,21 @@ import { DatePicker } from '../components/DatePicker';
 import { Select } from '../components/Select';
 import { TimePicker } from '../components/TimePicker';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { formatIsoDisplay } from '../lib/calendar-system';
 import { useContacts } from '../phonebook/useContacts';
 import { useProjects } from '../projects/useProjects';
 import { useTaskWorkspace } from '../tasks/TaskWorkspaceContext';
 import { defaultTaskPriority } from '../tasks/task-model';
-import { t } from '../i18n';
+import { EntityAttachments } from '../workspace/EntityAttachments';
+import { EntityLinks } from '../workspace/EntityLinks';
+import { formatNumber, t } from '../i18n';
 import {
+  ACTION_STATUSES,
+  AGENDA_STATUSES,
   ATTENDANCE_STATES,
   MEETING_STATUSES,
+  actionStatusLabel,
+  agendaStatusLabel,
   attendanceLabel,
   draftOf,
   emptyMeetingDraft,
@@ -21,6 +28,9 @@ import {
   meetingStatusLabel,
   validateMeetingDraft,
   type AttendanceState,
+  type ActionStatus,
+  type AgendaStatus,
+  type AgendaSuggestion,
   type Meeting,
   type MeetingDraft,
   type MeetingItemDraft,
@@ -69,7 +79,7 @@ function hourLater(stamp: string): string {
 
 export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDialogProps) {
   const titleId = useId();
-  const { meetings, saveMeeting, deleteMeeting, exportMeeting, canExport } = useMeetings();
+  const { meetings, saveMeeting, deleteMeeting, exportMeeting, canExport, suggestAgenda } = useMeetings();
   const { contacts } = useContacts();
   const { projects } = useProjects();
   const workspace = useTaskWorkspace();
@@ -85,7 +95,18 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
   const [endOpen, setEndOpen] = useState(false);
   const [openItemDate, setOpenItemDate] = useState<string | null>(null);
   const [convertIndex, setConvertIndex] = useState<number | null>(null);
+  const [suggestions, setSuggestions] = useState<AgendaSuggestion[]>([]);
   const titleRef = useRef<HTMLInputElement>(null);
+
+  // What is still owed from earlier meetings of this series, offered as the
+  // starting agenda. Re-read when the meeting (and so its series) resolves.
+  useEffect(() => {
+    let cancelled = false;
+    void suggestAgenda(meeting?.seriesId ?? null, meetingId)
+      .then((rows) => { if (!cancelled) setSuggestions(rows); })
+      .catch(() => { if (!cancelled) setSuggestions([]); });
+    return () => { cancelled = true; };
+  }, [meetingId, meeting?.seriesId, suggestAgenda]);
 
   // The list arrives asynchronously; seed the form once, never on every refresh.
   useEffect(() => {
@@ -110,6 +131,8 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
   );
   const statusOptions = MEETING_STATUSES.map((status) => ({ value: status, label: meetingStatusLabel(status) }));
   const attendanceOptions = ATTENDANCE_STATES.map((state) => ({ value: state, label: attendanceLabel(state) }));
+  const actionOptions = ACTION_STATUSES.map((status) => ({ value: status, label: actionStatusLabel(status) }));
+  const agendaOptions = AGENDA_STATUSES.map((status) => ({ value: status, label: agendaStatusLabel(status) }));
 
   function update<K extends keyof MeetingDraft>(key: K, value: MeetingDraft[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -125,12 +148,72 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
   function addItem(kind: MeetingItemKind) {
     setForm((current) => ({
       ...current,
-      items: [...current.items, { id: null, kind, title: '', ownerContactId: null, dueDate: null, taskId: null }]
+      items: [
+        ...current.items,
+        {
+          id: null,
+          kind,
+          title: '',
+          ownerContactId: null,
+          dueDate: null,
+          taskId: null,
+          status: 'open',
+          progress: 0,
+          closedAt: null
+        }
+      ]
+    }));
+  }
+
+  function addSuggestion(suggestion: AgendaSuggestion) {
+    setForm((current) => ({
+      ...current,
+      items: [
+        ...current.items,
+        {
+          id: null,
+          kind: 'agenda',
+          title: t('meeting.suggestItem', { title: suggestion.title }),
+          ownerContactId: suggestion.ownerContactId,
+          dueDate: suggestion.dueDate,
+          taskId: null,
+          status: 'open',
+          progress: 0,
+          closedAt: null
+        }
+      ]
     }));
   }
 
   function removeItem(index: number) {
     setForm((current) => ({ ...current, items: current.items.filter((_, position) => position !== index) }));
+  }
+
+  /** A decided agenda item becomes a follow-up with the same owner and due date. */
+  function addDecision(index: number) {
+    const source = form.items[index];
+    if (!source || !source.title.trim()) return;
+    setForm((current) => current.items.some(
+      (item) => item.kind === 'followup' && item.title.trim() === source.title.trim()
+    )
+      ? current
+      : {
+          ...current,
+          items: [
+            ...current.items,
+            {
+              id: null,
+              kind: 'followup',
+              title: source.title,
+              ownerContactId: source.ownerContactId,
+              dueDate: source.dueDate,
+              taskId: null,
+              status: 'open',
+              progress: 0,
+              closedAt: null
+            }
+          ]
+        });
   }
 
   function addAttendee(contactId: string) {
@@ -210,6 +293,9 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
 
   const agendaItems = form.items.map((item, index) => ({ item, index })).filter(({ item }) => item.kind === 'agenda');
   const followups = form.items.map((item, index) => ({ item, index })).filter(({ item }) => item.kind === 'followup');
+  const pendingSuggestions = suggestions.filter((suggestion) =>
+    !form.items.some((item) => item.title.trim() === t('meeting.suggestItem', { title: suggestion.title }).trim())
+  );
 
   function renderItems(kind: MeetingItemKind, rows: { item: MeetingItemDraft; index: number }[]) {
     return (
@@ -244,6 +330,59 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
               onOpenChange={(open) => setOpenItemDate(open ? `${kind}-${index}` : null)}
               onChange={(value) => updateItem(index, { dueDate: value || null })}
             />
+            {kind === 'agenda' ? (
+              <Select
+                id={`meeting-item-agenda-status-${index}`}
+                label={t('meeting.agendaOutcome')}
+                hideLabel
+                options={agendaOptions}
+                value={item.status}
+                disabled={busy}
+                onChange={(value) => updateItem(index, { status: value as AgendaStatus })}
+              />
+            ) : null}
+            {kind === 'followup' ? (
+              <>
+                <Select
+                  id={`meeting-item-status-${index}`}
+                  label={t('meeting.actionStatus')}
+                  hideLabel
+                  options={actionOptions}
+                  value={item.status}
+                  disabled={busy}
+                  onChange={(value) => updateItem(index, {
+                    status: value as ActionStatus,
+                    progress: value === 'done' ? 100 : item.progress,
+                    closedAt: value === 'done' ? (item.closedAt ?? new Date().toISOString()) : null
+                  })}
+                />
+                <label className="meeting-item__progress" title={t('meeting.actionProgress')}>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={item.progress}
+                    disabled={busy || item.status === 'done'}
+                    aria-label={t('meeting.actionProgress')}
+                    onChange={(event) => updateItem(index, { progress: Number(event.target.value) })}
+                  />
+                  <span>{item.progress}٪</span>
+                </label>
+              </>
+            ) : null}
+            {kind === 'agenda' && item.status === 'decided' ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={busy || !item.title.trim()}
+                title={t('meeting.addDecisionHint')}
+                onClick={() => addDecision(index)}
+              >
+                <Plus aria-hidden="true" />
+                {t('meeting.addDecision')}
+              </button>
+            ) : null}
             {item.taskId ? (
               <span className="meeting-item__task" title={t('meeting.linkedTask')}>
                 {t('meeting.linkedTask')}
@@ -422,6 +561,67 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
             </div>
 
             <label className="good-field">
+              <span>{t('meeting.rescheduleNote')}</span>
+              <input
+                className="good-input"
+                value={form.rescheduleNote}
+                placeholder={t('meeting.rescheduleNotePlaceholder')}
+                disabled={busy}
+                onChange={(event) => update('rescheduleNote', event.target.value)}
+              />
+            </label>
+
+            <section className="meeting-section">
+              <h4>{t('meeting.secretary')}</h4>
+              <div className="meeting-form__row">
+                <Select
+                  id="meeting-secretary"
+                  label={t('meeting.secretaryContact')}
+                  searchable
+                  options={[{ value: '', label: t('meeting.noSecretary') }, ...contactOptions]}
+                  value={form.secretaryContactId ?? ''}
+                  disabled={busy}
+                  onChange={(value) => {
+                    const contact = contacts.data.find((row) => row.id === value);
+                    setForm((current) => ({
+                      ...current,
+                      secretaryContactId: value || null,
+                      secretaryName: contact?.name ?? current.secretaryName,
+                      secretaryPhone: contact?.phone ?? current.secretaryPhone
+                    }));
+                  }}
+                />
+                <label className="good-field">
+                  <span>{t('meeting.secretaryName')}</span>
+                  <input
+                    className="good-input"
+                    value={form.secretaryName}
+                    disabled={busy}
+                    onChange={(event) => update('secretaryName', event.target.value)}
+                  />
+                </label>
+                <label className="good-field">
+                  <span>{t('meeting.secretaryRole')}</span>
+                  <input
+                    className="good-input"
+                    value={form.secretaryRole}
+                    disabled={busy}
+                    onChange={(event) => update('secretaryRole', event.target.value)}
+                  />
+                </label>
+                <label className="good-field">
+                  <span>{t('meeting.secretaryPhone')}</span>
+                  <input
+                    className="good-input"
+                    value={form.secretaryPhone}
+                    disabled={busy}
+                    onChange={(event) => update('secretaryPhone', event.target.value)}
+                  />
+                </label>
+              </div>
+            </section>
+
+            <label className="good-field">
               <span>{t('meeting.agenda')}</span>
               <textarea
                 className="good-input meeting-form__text"
@@ -509,6 +709,44 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
 
             <section className="meeting-section">
               <h4>{t('meeting.agendaItems')}</h4>
+              {pendingSuggestions.length > 0 ? (
+                <div className="meeting-suggest">
+                  <div className="meeting-suggest__head">
+                    <Sparkles aria-hidden="true" />
+                    <span>{t('meeting.suggestions')}</span>
+                    <span className="meeting-suggest__count">{formatNumber(pendingSuggestions.length)}</span>
+                  </div>
+                  <p className="meeting-suggest__hint">{t('meeting.suggestHint')}</p>
+                  <div className="meeting-suggest__list">
+                    {pendingSuggestions.map((suggestion) => (
+                      <div
+                        key={`${suggestion.sourceMeetingId}:${suggestion.title}`}
+                        className="meeting-suggest__item"
+                        data-overdue={suggestion.overdue ? 'true' : 'false'}
+                      >
+                        <span className="meeting-suggest__title">{suggestion.title}</span>
+                        <span className="meeting-suggest__meta">
+                          <span>{t('meeting.suggestFrom', { title: suggestion.sourceMeetingTitle })}</span>
+                          {suggestion.dueDate ? (
+                            <span className={suggestion.overdue ? 'meeting-suggest__due meeting-suggest__due--late' : 'meeting-suggest__due'}>
+                              {t('meeting.actionDue', { date: formatIsoDisplay(suggestion.dueDate) })}
+                            </span>
+                          ) : null}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy}
+                          onClick={() => addSuggestion(suggestion)}
+                        >
+                          <Plus aria-hidden="true" />
+                          {t('meeting.suggestAdd')}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               {renderItems('agenda', agendaItems)}
             </section>
 
@@ -528,6 +766,12 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                 onChange={(event) => update('minutes', event.target.value)}
               />
             </label>
+            {meetingId ? (
+              <>
+                <EntityAttachments entityType="meeting" entityId={meetingId} readOnly={busy} />
+                <EntityLinks entityType="meeting" entityId={meetingId} readOnly={busy} />
+              </>
+            ) : null}
           </div>
         ) : null}
       </Dialog>

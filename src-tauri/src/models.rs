@@ -37,6 +37,10 @@ pub struct Event {
     /// CalendarEvent 契约统一，本地事件也序列化出显式 null。
     #[serde(default)]
     pub subscription_id: Option<String>,
+    /// Set when this calendar row is the materialised occurrence of a meeting,
+    /// so the calendar chip opens the meeting and reminders ring for it.
+    #[serde(default)]
+    pub meeting_id: Option<String>,
 }
 
 // One item of a task's ordered checklist. Completing every step never
@@ -614,6 +618,7 @@ mod tests {
             occurrence_start_at: None,
             is_overridden: false,
             subscription_id: None,
+            meeting_id: None,
         }
     }
 

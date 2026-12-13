@@ -32,7 +32,15 @@ import type {
   LessonTaxonomyDraft
 } from '../lessons/lesson-model';
 import type { FinanceEntry, FinanceEntryDraft, FinancePaymentDraft } from '../finance/finance-model';
-import type { Meeting, MeetingDraft, MeetingExportSummary } from '../meetings/meeting-model';
+import type {
+  AgendaSuggestion,
+  Meeting,
+  MeetingDraft,
+  MeetingExportSummary,
+  MeetingReportRow,
+  MeetingSeries,
+  MeetingSeriesDraft
+} from '../meetings/meeting-model';
 import type {
   Contact,
   ContactCategory,
@@ -63,6 +71,15 @@ import type { WorldClock, TimeSettings, Alarm, AlarmDraft } from '../time/time-m
 import type { SearchHit } from '../lib/search';
 import type { ReportExportSummary, TaskReport } from '../reports/report-model';
 import type { BackupManifest, BackupSummary } from '../lib/backup';
+import type {
+  AttachmentEntityKind,
+  DashboardSnapshot,
+  EntityLink,
+  LinkEntityKind,
+  TimeEntry,
+  TimeEntryView,
+  TimeSummary
+} from '../workspace/workspace-model';
 export type { WorldClock, TimeSettings, Alarm, AlarmDraft };
 
 export type AppSettings = {
@@ -196,7 +213,20 @@ export type NowlyRepository = {
   listMeetings?(): Promise<Meeting[]>;
   saveMeeting?(id: string | null, draft: MeetingDraft): Promise<Meeting>;
   deleteMeeting?(id: string): Promise<void>;
+  /** Multi-select delete; returns how many rows were removed. */
+  deleteMeetings?(ids: string[]): Promise<number>;
   exportMeeting?(id: string, path: string): Promise<MeetingExportSummary>;
+  // Recurring series (the weekly unit calendar) and the action report.
+  listMeetingSeries?(): Promise<MeetingSeries[]>;
+  saveMeetingSeries?(id: string | null, draft: MeetingSeriesDraft): Promise<MeetingSeries>;
+  deleteMeetingSeries?(id: string): Promise<void>;
+  generateMeetingOccurrences?(seriesId: string | null, weeksAhead: number | null): Promise<number>;
+  seedMeetingPlan?(): Promise<MeetingSeries[]>;
+  exportMeetingActions?(path: string): Promise<MeetingExportSummary>;
+  exportMeetingSchedule?(path: string): Promise<MeetingExportSummary>;
+  meetingAgendaSuggestions?(seriesId: string | null, meetingId: string | null): Promise<AgendaSuggestion[]>;
+  meetingReport?(): Promise<MeetingReportRow[]>;
+  exportMeetingReport?(path: string): Promise<MeetingExportSummary>;
   // 电话簿模块：姓名 + 电话 + 分组 + 备注。搜索在界面层完成（联系人数量有上限，
   // 过滤是同步的），这里只负责存取。
   listContacts?(): Promise<Contact[]>;
@@ -315,6 +345,47 @@ export type NowlyRepository = {
   getTaskReport?(days: number): Promise<TaskReport>;
   // Writes the report to `path`; the extension picks CSV or Markdown.
   exportTaskReport?(path: string, days: number): Promise<ReportExportSummary>;
+  // Files attached to a task, a project or a meeting. The bytes live in the
+  // shared attachment store; these methods only record which record owns which
+  // file.
+  listEntityAttachments?(entityType: AttachmentEntityKind, entityId: string): Promise<Attachment[]>;
+  addEntityAttachment?(
+    entityType: AttachmentEntityKind,
+    entityId: string,
+    fileName: string,
+    bytes: Uint8Array
+  ): Promise<Attachment>;
+  removeEntityAttachment?(entityType: AttachmentEntityKind, entityId: string, attachmentId: string): Promise<void>;
+  // Two-way links between records. `add` writes both directions; `list` reads
+  // whichever side is asked for.
+  listEntityLinks?(entityType: LinkEntityKind, entityId: string): Promise<EntityLink[]>;
+  addEntityLink?(
+    sourceType: LinkEntityKind,
+    sourceId: string,
+    targetType: LinkEntityKind,
+    targetId: string
+  ): Promise<void>;
+  removeEntityLink?(
+    sourceType: LinkEntityKind,
+    sourceId: string,
+    targetType: LinkEntityKind,
+    targetId: string
+  ): Promise<void>;
+  searchEntityLinks?(
+    query: string,
+    excludeType: LinkEntityKind | null,
+    excludeId: string | null,
+    limit?: number
+  ): Promise<EntityLink[]>;
+  // Timesheet: one running timer at a time, totals per project and per day.
+  startTimeEntry?(taskId: string | null, note?: string): Promise<TimeEntry>;
+  stopTimeEntry?(): Promise<TimeEntry | null>;
+  getRunningTimeEntry?(): Promise<TimeEntryView | null>;
+  listTimeEntries?(from: string, to: string): Promise<TimeEntryView[]>;
+  getTimeSummary?(from: string, to: string): Promise<TimeSummary>;
+  deleteTimeEntry?(id: string): Promise<void>;
+  // The "today" snapshot behind the dashboard module.
+  getDashboardSnapshot?(): Promise<DashboardSnapshot>;
   // Global search for the command palette: events, tasks and notes.
   searchAll?(query: string, limit?: number): Promise<SearchHit[]>;
   // One-click backup and transfer; both write/read a single `.resa` file.

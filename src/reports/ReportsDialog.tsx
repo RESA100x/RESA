@@ -23,6 +23,7 @@ import {
   type TaskReport
 } from './report-model';
 import type { TaskReportResource } from './useTaskReport';
+import { TimesheetReport } from '../workspace/Timesheet';
 import './reports.css';
 
 type ReportsDialogProps = {
@@ -592,6 +593,8 @@ export function ReportsDialog({
                 )}
               </section>
             ) : null}
+
+            <TimesheetReport days={days} />
           </>
         )}
       </div>

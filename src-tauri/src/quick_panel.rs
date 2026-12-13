@@ -354,6 +354,9 @@ struct PanelState {
     active_monitor_id: Option<String>,
     /// Which half of the rail the open sheet belongs to. `None` is collapsed.
     details_source: Option<PanelSource>,
+    /// The half that is currently collapsing. A repeat toggle on that same half
+    /// stays closed; a toggle on the other half still swaps the sheet.
+    closing_source: Option<PanelSource>,
     hover_source: Option<PanelSource>,
     details_generation: u64,
     visibility_generation: u64,
@@ -421,6 +424,7 @@ impl Default for PanelController {
                 target_monitor_id: None,
                 active_monitor_id: None,
                 details_source: None,
+                closing_source: None,
                 hover_source: None,
                 details_generation: 0,
                 visibility_generation: 0,
@@ -484,6 +488,7 @@ impl PanelController {
             return false;
         }
         state.details_closing = false;
+        state.closing_source = None;
         true
     }
 
@@ -544,6 +549,7 @@ impl PanelController {
         // The sheet is the rail grown, so moving the rail tears it down.
         state.details_generation += 1;
         state.details_source = None;
+        state.closing_source = None;
         state.hover_source = None;
         true
     }
@@ -590,16 +596,58 @@ impl PanelController {
     /// Clicking either half toggles the sheet. Clicking the *other* half while
     /// the sheet is open swaps its content rather than closing it: there is only
     /// one sheet, so the two sources cannot both be open.
+    ///
+    /// A toggle that lands while the sheet is still collapsing stays closed. The
+    /// click is the tail of the same dismissal, and reopening here makes the
+    /// island look like it refuses to close while the next click closes it again.
     pub fn toggle_details(&self, source: PanelSource) -> DetailsTransition {
         let _positioning = self.positioning.lock().unwrap();
         let mut state = self.state.lock().unwrap();
         state.details_generation += 1;
         state.hover_source = None;
-        state.details_source = if state.allows_details() && state.details_source != Some(source) {
-            Some(source)
+        let can_open = state.allows_details()
+            && (!state.details_closing || state.closing_source != Some(source))
+            && state.details_source != Some(source);
+        if can_open {
+            state.details_source = Some(source);
+            state.closing_source = None;
         } else {
-            None
-        };
+            // Remember which half is collapsing so the next click on the same
+            // half cannot reopen the sheet the user just dismissed.
+            if state.details_source.is_some() {
+                state.closing_source = state.details_source;
+            }
+            state.details_source = None;
+        }
+        state.details_closing = state.details_source.is_none();
+        DetailsTransition {
+            generation: state.details_generation,
+            source: state.details_source,
+        }
+    }
+
+    /// Collapsing the island sheet in notification-only mode means the user is
+    /// done with the notification, so the bar has to fall back to its strip.
+    /// Without this the sheet collapses into a summary card that stays on screen
+    /// until every reminder is dismissed, which reads as "the island will not
+    /// close". Persistent mode keeps the aggregate summary on purpose.
+    pub fn release_notification_after_collapse(&self) {
+        let mut state = self.state.lock().unwrap();
+        if state.notification_only {
+            state.notification_visible = false;
+        }
+    }
+
+    /// Opens the sheet for `source` without toggling. An explicit "open this
+    /// panel" request must not be swallowed by a collapse that is still
+    /// animating; only a user toggle has to stay closed during that window.
+    pub fn open_details(&self, source: PanelSource) -> DetailsTransition {
+        let _positioning = self.positioning.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
+        state.details_generation += 1;
+        state.hover_source = None;
+        state.closing_source = None;
+        state.details_source = if state.allows_details() { Some(source) } else { None };
         state.details_closing = state.details_source.is_none();
         DetailsTransition {
             generation: state.details_generation,
@@ -630,6 +678,7 @@ impl PanelController {
             return false;
         }
         state.details_source = state.hover_source.take();
+        state.closing_source = None;
         true
     }
 
@@ -637,6 +686,7 @@ impl PanelController {
         let _positioning = self.positioning.lock().unwrap();
         let mut state = self.state.lock().unwrap();
         state.details_generation += 1;
+        state.closing_source = state.details_source;
         state.details_source = None;
         state.hover_source = None;
         state.details_closing = true;
@@ -692,6 +742,7 @@ impl PanelController {
         let restore_menu = state.details_source == Some(PanelSource::Menu);
         state.details_generation += 1;
         state.details_source = None;
+        state.closing_source = None;
         state.hover_source = None;
         state.drag = None;
         state.details_closing = false;
@@ -730,6 +781,7 @@ impl PanelController {
         {
             state.details_generation += 1;
             state.details_source = Some(PanelSource::Menu);
+            state.closing_source = None;
         }
         state.visibility_generation += 1;
         drop(state);
@@ -782,6 +834,7 @@ impl PanelController {
         state.hover_source = None;
         if !enabled {
             state.details_source = None;
+            state.closing_source = None;
             state.details_closing = false;
             state.bar_presence = [false; 4];
         }
@@ -1465,7 +1518,15 @@ pub fn close_details_for_navigation<R: Runtime>(app: &AppHandle<R>) -> Result<()
     let controller = app.state::<PanelController>();
     let was_reminder = controller.details_source() == Some(PanelSource::Island);
     let transition = controller.close_details();
-    hide_details_with_action(app, transition.generation, OutsideClickAction::Collapse, was_reminder)
+    if was_reminder {
+        controller.release_notification_after_collapse();
+    }
+    // Notification-only mode has no summary state to fall back to: the bar
+    // returns to its strip, so downgrading the sheet would only flash a card
+    // that is about to disappear.
+    let collapse_to_summary = was_reminder
+        && outside_click_action(&current_notification_mode(app)) == OutsideClickAction::Collapse;
+    hide_details_with_action(app, transition.generation, OutsideClickAction::Collapse, collapse_to_summary)
 }
 
 fn current_notification_mode<R: Runtime>(app: &AppHandle<R>) -> String {
@@ -1509,7 +1570,7 @@ pub fn open_history_panel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> 
     controller.show_serialized(|| handle.show()).unwrap_or(Ok(()))
         .map_err(|error| error.to_string())?;
     if controller.details_source() != Some(PanelSource::History) {
-        let transition = controller.toggle_details(PanelSource::History);
+        let transition = controller.open_details(PanelSource::History);
         if transition.source != Some(PanelSource::History) {
             return Err("截图历史暂时无法展开。".to_owned());
         }
@@ -1543,7 +1604,16 @@ fn toggle_panel(
         Some(source) => show_details(&app, transition.generation, source, true, identity)
             .map_err(crate::error::CommandError::system),
         None => {
-            hide_details_with_action(&app, transition.generation, OutsideClickAction::Collapse, was_reminder)
+            // Notification-only mode collapses back to the strip, exactly like an
+            // outside click, so a dismissed island actually leaves the screen.
+            // Collapsing to the summary there would strand a card with no close
+            // control until every reminder had been dismissed one by one.
+            let action = outside_click_action(&current_notification_mode(&app));
+            if was_reminder {
+                controller.release_notification_after_collapse();
+            }
+            let collapse_to_summary = was_reminder && action == OutsideClickAction::Collapse;
+            hide_details_with_action(&app, transition.generation, action, collapse_to_summary)
                 .map_err(crate::error::CommandError::system)
         }
     }
@@ -2688,6 +2758,51 @@ mod tests {
             outside_click_action("notification"),
             OutsideClickAction::CollapseThenHide
         );
+    }
+
+    #[test]
+    fn a_toggle_that_lands_while_the_sheet_collapses_stays_closed() {
+        let controller = PanelController::default();
+        let opened = controller.toggle_details(PanelSource::Island);
+        assert_eq!(opened.source, Some(PanelSource::Island));
+
+        let closing = controller.close_details();
+        assert_eq!(closing.source, None);
+
+        // The user's second click is the tail of the same dismissal, not a new
+        // open: reopening here is what made the island look like it refused to
+        // close until the next click.
+        let repeat = controller.toggle_details(PanelSource::Island);
+        assert_eq!(repeat.source, None);
+        assert!(repeat.generation > closing.generation);
+        assert!(controller.finish_details_collapse(repeat.generation));
+        assert!(controller.bar_presentation().strip || !controller.are_details_open());
+    }
+
+    #[test]
+    fn collapsing_the_island_in_notification_mode_falls_back_to_the_strip() {
+        let controller = PanelController::default();
+        controller.set_notification_mode("notification");
+        controller.set_notification_visible(true);
+        controller.toggle_details(PanelSource::Island);
+        assert!(!controller.bar_presentation().strip);
+
+        let closing = controller.close_details();
+        controller.release_notification_after_collapse();
+        assert!(controller.finish_details_collapse(closing.generation));
+        assert!(controller.bar_presentation().strip);
+    }
+
+    #[test]
+    fn releasing_a_collapse_keeps_persistent_mode_visible() {
+        let controller = PanelController::default();
+        controller.set_notification_mode("persistent");
+        controller.set_notification_visible(true);
+        controller.toggle_details(PanelSource::Island);
+        let closing = controller.close_details();
+        controller.release_notification_after_collapse();
+        assert!(controller.finish_details_collapse(closing.generation));
+        assert!(!controller.bar_presentation().strip);
     }
 
     #[test]

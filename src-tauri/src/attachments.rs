@@ -433,6 +433,27 @@ pub fn referenced_ids(
             }
         }
     }
+    // A file attached to a task, project or meeting is referenced by a row, not
+    // by text. Missing on databases older than that table, which is why this
+    // lookup is guarded rather than assumed.
+    let has_entity_attachments: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entity_attachments')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(CommandError::database)?;
+    if has_entity_attachments {
+        let mut statement = connection
+            .prepare("SELECT attachment_id FROM entity_attachments")
+            .map_err(CommandError::database)?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(CommandError::database)?;
+        for row in rows {
+            referenced.insert(row.map_err(CommandError::database)?);
+        }
+    }
     Ok(referenced)
 }
 

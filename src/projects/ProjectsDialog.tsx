@@ -1,5 +1,5 @@
 import { Pencil, Plus, Search, X } from '../components/icons';
-import { useId, useMemo, useState, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useState, type RefObject } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Dialog } from '../components/Dialog';
 import { FilterSelect } from '../components/FilterSelect';
@@ -23,6 +23,8 @@ type ProjectsDialogProps = {
   onUpdate(project: Project, draft: ProjectDraft): Promise<unknown>;
   onArchive(id: string): Promise<void>;
   onRestore(id: string): Promise<void>;
+  /** Opens straight onto one project's card, e.g. when a link points at it. */
+  initialDetailId?: string | null;
 };
 
 type FormState = { type: 'create' } | { type: 'edit'; project: Project } | null;
@@ -55,11 +57,15 @@ export function ProjectsDialog({
   onCreate,
   onUpdate,
   onArchive,
-  onRestore
+  onRestore,
+  initialDetailId = null
 }: ProjectsDialogProps) {
   const titleId = useId();
   const [form, setForm] = useState<FormState>(null);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(initialDetailId);
+  useEffect(() => {
+    if (initialDetailId) setDetailId(initialDetailId);
+  }, [initialDetailId]);
   const [archiving, setArchiving] = useState<Project | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

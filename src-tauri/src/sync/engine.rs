@@ -69,6 +69,10 @@ pub const ENTITIES: &[EntitySpec] = &[
     EntitySpec { name: "lesson_taxonomy", id_expr: "id", key_columns: &["id"], clocked: true },
     EntitySpec { name: "finance_entries", id_expr: "id", key_columns: &["id"], clocked: true },
     EntitySpec { name: "finance_payments", id_expr: "id", key_columns: &["id"], clocked: true },
+    // Links and recorded hours carry no clock of their own: a link is a
+    // presence, and a time entry is written once and closed once.
+    EntitySpec { name: "entity_links", id_expr: "id", key_columns: &["id"], clocked: false },
+    EntitySpec { name: "time_entries", id_expr: "id", key_columns: &["id"], clocked: false },
 ];
 
 /// A workspace may be missing a module's tables entirely (an older build

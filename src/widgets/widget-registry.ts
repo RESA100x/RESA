@@ -88,8 +88,23 @@ export const timeDefinition: WidgetDefinition = {
 };
 
 export function buildDefinitions(): WidgetDefinition[] {
-  return [...builtinDefinitions, kanbanDefinition, timeDefinition, stickersDefinition, plantsDefinition, phonebookDefinition, libraryDefinition, reportsDefinition, archiveDefinition, projectsDefinition, meetingsDefinition, lessonsDefinition, financeDefinition, ...extensionDefinitions];
+  return [...builtinDefinitions, kanbanDefinition, timeDefinition, stickersDefinition, plantsDefinition, phonebookDefinition, libraryDefinition, reportsDefinition, archiveDefinition, projectsDefinition, meetingsDefinition, lessonsDefinition, financeDefinition, dashboardDefinition, ...extensionDefinitions];
 }
+
+// The dashboard is a page, not a launcher: it wants a few columns, and the
+// content inside it scrolls. It is opt-in so a fresh workspace keeps the three
+// starting modules.
+export const dashboardDefinition: WidgetDefinition = {
+  id: 'dashboard',
+  get name() { return t('widget.dashboard.name'); },
+  get description() { return t('widget.dashboard.desc'); },
+  category: 'builtin',
+  // A small cell is a live summary and a wide cell is the full page, so the
+  // module can be added even to a layout with no 4x4 hole left.
+  minW: 1,
+  minH: 1,
+  default: { x: 0, y: 0, w: 6, h: 5 }
+};
 
 // Meetings is a launcher too: the cell carries the next-meeting count, the
 // schedule and the editor open in modals.

@@ -1,0 +1,286 @@
+/* Attachments and links panels: two compact sections that sit inside the task,
+   project, meeting and contact dialogs. Logical properties keep them correct in
+   the RTL layout without a second stylesheet. */
+
+.entity-attachments,
+.entity-links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle, rgba(127, 127, 127, 0.18));
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-surface-2, rgba(127, 127, 127, 0.05));
+}
+
+.entity-attachments__head,
+.entity-links__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.entity-attachments__head h4,
+.entity-links__head h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.entity-attachments__head h4 > svg,
+.entity-links__head h4 > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--color-primary);
+}
+
+.entity-links__count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.entity-attachments__add {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  overflow: hidden;
+}
+.entity-attachments__add > svg { width: 14px; height: 14px; }
+.entity-attachments__add.is-busy { opacity: 0.6; pointer-events: none; }
+.entity-attachments__add input[type='file'] {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.entity-attachments__list,
+.entity-links__list,
+.entity-links__results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.entity-attachments__item,
+.entity-links__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-sm, 8px);
+}
+.entity-attachments__item:hover,
+.entity-links__item:hover { background: var(--bg-surface); }
+
+.entity-attachments__open,
+.entity-links__open,
+.entity-links__result {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--radius-sm, 8px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.entity-attachments__open:focus-visible,
+.entity-links__open:focus-visible,
+.entity-links__result:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.entity-attachments__thumb {
+  inline-size: 34px;
+  block-size: 34px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+.entity-attachments__thumb img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.entity-attachments__thumb svg { width: 18px; height: 18px; }
+
+.entity-attachments__meta,
+.entity-links__meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+.entity-attachments__name,
+.entity-links__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+  color: var(--text-primary);
+}
+.entity-attachments__size,
+.entity-links__sub {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.entity-attachments__remove,
+.entity-links__remove {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+}
+.entity-attachments__remove:hover,
+.entity-links__remove:hover { color: var(--color-danger, #d9534f); }
+
+.entity-attachments__muted,
+.entity-links__muted {
+  margin: 0;
+  padding: 4px 2px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+.entity-attachments__error,
+.entity-links__error {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--color-danger, #d9534f);
+}
+
+.entity-links__search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.entity-links__search > svg {
+  position: absolute;
+  inset-inline-start: 10px;
+  width: 15px;
+  height: 15px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+.entity-links__search .good-input { padding-inline-start: 32px; }
+
+.entity-links__icon {
+  inline-size: 28px;
+  block-size: 28px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+.entity-links__icon > svg { width: 15px; height: 15px; }
+.entity-links__icon--task { color: var(--color-primary-active, #2563eb); }
+.entity-links__icon--project { color: var(--color-warning-active, #b45309); }
+.entity-links__icon--meeting { color: var(--color-success-active, #15803d); }
+.entity-links__icon--contact { color: var(--color-info-active, #0e7490); }
+
+/* --- Timesheet ---------------------------------------------------------- */
+
+.task-timer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.task-timer .good-button { display: inline-flex; align-items: center; gap: 6px; }
+.task-timer .good-button > svg { width: 14px; height: 14px; }
+.task-timer.is-running .good-button { color: var(--color-danger, #d9534f); }
+.task-timer__error { font-size: 0.76rem; color: var(--color-danger, #d9534f); }
+
+.timesheet-report {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-block-start: 16px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle, rgba(127, 127, 127, 0.18));
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-surface-2, rgba(127, 127, 127, 0.05));
+}
+.timesheet-report__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.timesheet-report__head h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+.timesheet-report__head h3 > svg { width: 16px; height: 16px; color: var(--color-primary); }
+.timesheet-report__total { font-size: 0.8rem; color: var(--text-secondary); }
+.timesheet-report__muted { margin: 0; font-size: 0.8rem; color: var(--text-secondary); }
+.timesheet-report__error { margin: 0; font-size: 0.78rem; color: var(--color-danger, #d9534f); }
+.timesheet-report__running {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--color-success-active, #15803d);
+}
+.timesheet-report__rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.timesheet-report__row {
+  display: grid;
+  grid-template-columns: minmax(80px, 1.2fr) 2fr auto;
+  align-items: center;
+  gap: 8px;
+}
+.timesheet-report__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+}
+.timesheet-report__track {
+  block-size: 8px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+.timesheet-report__fill {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--color-primary), var(--color-primary-active, #2563eb));
+}
+.timesheet-report__value { font-size: 0.76rem; color: var(--text-secondary); white-space: nowrap; }

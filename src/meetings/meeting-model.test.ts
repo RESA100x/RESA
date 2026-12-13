@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  actionCounts,
   attendanceCounts,
+  collectActions,
   emptyMeetingDraft,
+  emptySeriesDraft,
+  isActionOverdue,
   isUpcoming,
   itemsOf,
   meetingTimeRange,
   sortMeetings,
   validateMeetingDraft,
+  validateSeriesDraft,
   type Meeting
 } from './meeting-model';
 
@@ -21,6 +26,13 @@ function meeting(overrides: Partial<Meeting> = {}): Meeting {
     endsAt: '2026-11-20T11:00',
     status: 'planned',
     projectId: null,
+    seriesId: null,
+    occurrenceDate: null,
+    secretaryContactId: null,
+    secretaryName: '',
+    secretaryRole: '',
+    secretaryPhone: '',
+    rescheduleNote: '',
     attendees: [],
     items: [],
     createdAt: '2026-11-01T08:00:00.000Z',
@@ -70,7 +82,17 @@ describe('validateMeetingDraft', () => {
     const invalid = {
       ...draft,
       title: 'جلسه',
-      items: [{ id: null, kind: 'agenda' as const, title: ' ', ownerContactId: null, dueDate: null, taskId: null }]
+      items: [{
+        id: null,
+        kind: 'agenda' as const,
+        title: ' ',
+        ownerContactId: null,
+        dueDate: null,
+        taskId: null,
+        status: 'open' as const,
+        progress: 0,
+        closedAt: null
+      }]
     };
     expect(validateMeetingDraft(invalid)?.field).toBe('items');
   });
@@ -94,12 +116,37 @@ describe('itemsOf', () => {
   it('splits agenda from follow-ups', () => {
     const row = meeting({
       items: [
-        { id: '1', kind: 'agenda', title: 'a', ownerContactId: null, dueDate: null, taskId: null, position: 0 },
-        { id: '2', kind: 'followup', title: 'b', ownerContactId: null, dueDate: null, taskId: null, position: 1 }
+        { id: '1', kind: 'agenda', title: 'a', ownerContactId: null, dueDate: null, taskId: null, status: 'open', progress: 0, closedAt: null, position: 0 },
+        { id: '2', kind: 'followup', title: 'b', ownerContactId: null, dueDate: null, taskId: null, status: 'open', progress: 0, closedAt: null, position: 1 }
       ]
     });
     expect(itemsOf(row, 'agenda').map((item) => item.id)).toEqual(['1']);
     expect(itemsOf(row, 'followup').map((item) => item.id)).toEqual(['2']);
+  });
+});
+
+describe('follow-up actions', () => {
+  it('flags overdue open actions and counts them', () => {
+    const row = meeting({
+      items: [
+        { id: '1', kind: 'followup', title: 'late', ownerContactId: null, dueDate: '2026-11-01', taskId: null, status: 'open', progress: 20, closedAt: null, position: 0 },
+        { id: '2', kind: 'followup', title: 'done', ownerContactId: null, dueDate: '2026-11-01', taskId: null, status: 'done', progress: 100, closedAt: '2026-11-02', position: 1 }
+      ]
+    });
+    const actions = collectActions([row], now);
+    expect(actions[0].item.id).toBe('1');
+    expect(isActionOverdue(row.items[0], now)).toBe(true);
+    expect(isActionOverdue(row.items[1], now)).toBe(false);
+    expect(actionCounts([row], now)).toMatchObject({ open: 1, done: 1, overdue: 1, total: 2 });
+  });
+});
+
+describe('validateSeriesDraft', () => {
+  it('requires a title and an ordered time range', () => {
+    const draft = emptySeriesDraft(now);
+    expect(validateSeriesDraft({ ...draft, title: '  ' })?.field).toBe('title');
+    expect(validateSeriesDraft({ ...draft, title: 'جلسه', endTime: '08:00' })?.field).toBe('endTime');
+    expect(validateSeriesDraft({ ...draft, title: 'جلسه' })).toBeNull();
   });
 });
 

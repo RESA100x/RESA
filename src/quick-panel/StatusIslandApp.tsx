@@ -114,6 +114,10 @@ export function StatusIslandApp() {
   const [nativeHidePending, setNativeHidePending] = useState(false);
   const lastStatusActivationSource = useRef<'pointer' | 'keyboard' | null>(null);
   const visibilityRequest = useRef<Promise<void>>(Promise.resolve());
+  // A single click can land twice before the sheet re-renders. Dismissing twice
+  // re-arms the native collapse with a fresh generation, which is what made the
+  // island look like it needed several clicks to go away.
+  const dismissPending = useRef(false);
   const requestVisibility = useCallback((visible: boolean) => {
     visibilityRequest.current = visibilityRequest.current
       .then(() => invoke<BarPresentation>('set_status_island_visibility', { visible }))
@@ -121,6 +125,13 @@ export function StatusIslandApp() {
       .catch(bar.failed);
   }, [bar.accept, bar.failed]);
   const collapse = useCallback(() => void invoke('close_status_island_details'), []);
+  const dismissReminder = useCallback((identity: string) => {
+    if (dismissPending.current) return;
+    dismissPending.current = true;
+    void invoke('dismiss_status_island_reminder', { identity })
+      .catch(bar.failed)
+      .finally(() => { dismissPending.current = false; });
+  }, [bar.failed]);
 
   useEffect(() => {
     void invoke('set_status_island_primary', { identity: primaryIdentity });
@@ -151,6 +162,28 @@ export function StatusIslandApp() {
     const timer = setTimeout(() => setNativeHidePending(false), 300);
     return () => clearTimeout(timer);
   }, [nativeHidePending]);
+
+  useEffect(() => {
+    if (statusAnim !== 'shrink') return;
+    // Native reports the end of the collapse after ~260ms. If that event is lost
+    // (a superseded generation, a dropped message) the rail would stay frozen
+    // mid-collapse and swallow every later click, so finish the collapse here.
+    const timer = setTimeout(() => {
+      const generation = closingGeneration.current;
+      if (generation !== null) {
+        void invoke('finish_status_island_details', { generation }).catch(bar.failed);
+      }
+      closingGeneration.current = null;
+      setOpen(false);
+      setPinnedIdentity(null);
+      setStatusAnim(null);
+      setAssistantAnim(null);
+      setAssistantClosing(false);
+      setNativeHidePending(false);
+      bar.refresh();
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [bar.failed, bar.refresh, statusAnim]);
 
   useEffect(() => {
     const removers: Array<() => void> = [];
@@ -440,7 +473,7 @@ export function StatusIslandApp() {
             markers={model.indicatorState.markers}
             // Closing a detail is not hiding the surface: it downgrades this one
             // reminder to the summary, which stays on screen.
-            onDismiss={() => void invoke('dismiss_status_island_reminder', { identity: displayedSurface.reminder.identity })}
+            onDismiss={() => dismissReminder(displayedSurface.reminder.identity)}
             {...retry}
             {...surface}
           />

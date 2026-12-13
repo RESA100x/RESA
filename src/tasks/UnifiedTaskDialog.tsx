@@ -24,6 +24,9 @@ import { useTeamMembers } from '../sync/useTeamMembers';
 import { priorityColors } from './task-projections';
 import { useTaskWorkspace } from './TaskWorkspaceContext';
 import { TaskStepsField, type TaskStepItem } from './TaskStepsField';
+import { EntityAttachments } from '../workspace/EntityAttachments';
+import { EntityLinks } from '../workspace/EntityLinks';
+import { TaskTimerButton } from '../workspace/Timesheet';
 import {
   defaultTaskPriority,
   taskPriorityOrder,
@@ -445,6 +448,13 @@ export function UnifiedTaskDialog({ mode, showLane = true, restoreFocusRef, onCl
           options={activeTags.map((tag) => ({ id: tag.id, label: tag.name }))} selected={form.tagIds} disabled={busy}
           emptyHint={t('kanbanTask.tagsEmpty')}
           onToggle={(id, checked) => update('tagIds', toggle(form.tagIds, id, checked))} />
+        {mode.type === 'edit' ? (
+          <>
+            <TaskTimerButton taskId={mode.task.id} readOnly={busy} />
+            <EntityAttachments entityType="task" entityId={mode.task.id} readOnly={busy} />
+            <EntityLinks entityType="task" entityId={mode.task.id} readOnly={busy} />
+          </>
+        ) : null}
       </form>
     </Dialog>
     {confirm === 'discard' ? (

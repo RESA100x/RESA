@@ -61,6 +61,10 @@ type Store = {
   projects: Dict[];
   taskEvents: Dict[];
   meetings: Dict[];
+  meetingSeries: Dict[];
+  entityAttachments: Dict[];
+  entityLinks: Dict[];
+  timeEntries: Dict[];
   settings: Dict;
   moduleLayout: Dict[];
   moduleLayouts: Record<string, Dict[]>;
@@ -120,6 +124,10 @@ function emptyStore(): Store {
     projects: [],
     taskEvents: [],
     meetings: [],
+    meetingSeries: [],
+    entityAttachments: [],
+    entityLinks: [],
+    timeEntries: [],
     settings: { ...defaultSettings },
     moduleLayout: [],
     moduleLayouts: {},
@@ -753,6 +761,134 @@ export function installBrowserTauriBackend() {
   };
 
   persist();
+
+  // Meetings are materialised as calendar rows in the desktop backend so the
+  // reminder poller can see them; mirror that here for parity in the browser.
+  function syncMeetingEvent(meeting: Dict) {
+    const eventId = `meeting:${meeting.id}`;
+    const color = meeting.status === 'held' ? '#B8D935' : meeting.status === 'cancelled' ? '#9AA4B2' : '#4F55DA';
+    const row: Dict = {
+      id: eventId,
+      title: meeting.title,
+      startAt: meeting.startsAt,
+      endAt: meeting.endsAt,
+      allDay: false,
+      category: '',
+      color,
+      note: '',
+      reminders: [60],
+      createdAt: meeting.createdAt,
+      updatedAt: meeting.updatedAt,
+      recurrence: null,
+      startTz: null,
+      endTz: null,
+      rrule: null,
+      seriesId: null,
+      seriesStartAt: null,
+      occurrenceStartAt: null,
+      isOverridden: false,
+      subscriptionId: null,
+      meetingId: meeting.id
+    };
+    store.events = [...store.events.filter((entry) => entry.id !== eventId), row];
+  }
+
+  function dropMeetingEvent(meetingId: string) {
+    store.events = store.events.filter((entry) => entry.meetingId !== meetingId);
+  }
+
+  function seriesTemplateItems(entry: Dict): string[] {
+    const items = ((entry.agendaItems as string[]) ?? []).map((item) => String(item).trim()).filter(Boolean);
+    if (items.length) return items;
+    const legacy = String(entry.agenda ?? '').trim();
+    return legacy ? [legacy] : [];
+  }
+
+  function addAgendaItems(meeting: Dict, titles: string[]) {
+    const items = (meeting.items as Dict[]) ?? [];
+    let position = items.reduce((max, item) => Math.max(max, Number(item.position ?? 0)), -1) + 1;
+    for (const title of titles) {
+      if (items.some((item) => item.kind === 'agenda' && String(item.title) === title)) continue;
+      items.push({
+        id: id('mi'),
+        kind: 'agenda',
+        title,
+        ownerContactId: null,
+        dueDate: null,
+        taskId: null,
+        status: 'open',
+        progress: 0,
+        closedAt: null,
+        position
+      });
+      position += 1;
+    }
+    meeting.items = items;
+  }
+
+  function deferredTitlesFor(seriesId: string, before: string): string[] {
+    const previous = store.meetings
+      .filter((row) => row.seriesId === seriesId && String(row.startsAt) < before)
+      .sort((left, right) => String(right.startsAt).localeCompare(String(left.startsAt)))[0];
+    if (!previous) return [];
+    return ((previous.items as Dict[]) ?? [])
+      .filter((item) => item.kind === 'agenda' && item.status === 'deferred')
+      .map((item) => String(item.title));
+  }
+
+  /** Rewrites only future occurrences nobody touched; edited or held meetings stay. */
+  function syncSeriesFuture(previous: Dict | undefined, entry: Dict) {
+    const today = new Date().toISOString().slice(0, 10);
+    const gridChanged = Boolean(previous) && (
+      Number(previous!.weekday) !== Number(entry.weekday) ||
+      String(previous!.cadence) !== String(entry.cadence) ||
+      String(previous!.anchorDate) !== String(entry.anchorDate)
+    );
+    const future = store.meetings.filter((row) =>
+      row.seriesId === entry.id && row.status === 'planned' && String(row.startsAt).slice(0, 10) >= today
+    );
+    if (gridChanged) {
+      const drop = new Set(future.filter((row) => row.updatedAt === row.createdAt).map((row) => String(row.id)));
+      store.meetings = store.meetings.filter((row) => !drop.has(String(row.id)));
+      drop.forEach(dropMeetingEvent);
+      return;
+    }
+    if (entry.active === false) return;
+    const template = seriesTemplateItems(entry);
+    for (const row of future) {
+      if (row.updatedAt !== row.createdAt) continue;
+      row.title = entry.title;
+      row.location = entry.location ?? '';
+      row.projectId = entry.projectId ?? null;
+      row.secretaryContactId = entry.secretaryContactId ?? null;
+      row.secretaryName = entry.secretaryName ?? '';
+      row.secretaryRole = entry.secretaryRole ?? '';
+      row.secretaryPhone = entry.secretaryPhone ?? '';
+      const date = String(row.startsAt).slice(0, 10);
+      row.startsAt = `${date}T${entry.startTime}`;
+      row.endsAt = `${date}T${entry.endTime}`;
+      addAgendaItems(row, template);
+      syncMeetingEvent(row);
+    }
+  }
+
+  /** "Deferred to the next meeting" copies the item into the next occurrence. */
+  function pushDeferredToNext(meeting: Dict) {
+    const seriesId = meeting.seriesId ? String(meeting.seriesId) : null;
+    if (!seriesId) return;
+    const next = store.meetings
+      .filter((row) =>
+        row.seriesId === seriesId &&
+        row.status === 'planned' &&
+        String(row.startsAt) > String(meeting.startsAt)
+      )
+      .sort((left, right) => String(left.startsAt).localeCompare(String(right.startsAt)))[0];
+    if (!next) return;
+    const deferred = ((meeting.items as Dict[]) ?? [])
+      .filter((item) => item.kind === 'agenda' && item.status === 'deferred')
+      .map((item) => String(item.title));
+    addAgendaItems(next, deferred);
+  }
 
   const handlers: Record<string, (args: Dict) => unknown> = {
     get_sticker_board: () => getBrowserStickerBoard(),
@@ -1623,6 +1759,9 @@ export function installBrowserTauriBackend() {
         ownerContactId: (item.ownerContactId as string | null) ?? null,
         dueDate: (item.dueDate as string | null) ?? null,
         taskId: (item.taskId as string | null) ?? null,
+        status: String(item.status ?? 'open'),
+        progress: Number(item.progress ?? 0),
+        closedAt: (item.closedAt as string | null) ?? (String(item.status ?? '') === 'done' ? nowIso() : null),
         position: index
       }));
       const existing = a.id ? store.meetings.find((meeting) => meeting.id === a.id) : undefined;
@@ -1636,6 +1775,11 @@ export function installBrowserTauriBackend() {
         endsAt,
         status: String(draft.status ?? 'planned'),
         projectId: (draft.projectId as string | null) ?? null,
+        secretaryContactId: (draft.secretaryContactId as string | null) ?? null,
+        secretaryName: String(draft.secretaryName ?? ''),
+        secretaryRole: String(draft.secretaryRole ?? ''),
+        secretaryPhone: String(draft.secretaryPhone ?? ''),
+        rescheduleNote: String(draft.rescheduleNote ?? ''),
         attendees,
         items,
         updatedAt: nowIso()
@@ -1643,18 +1787,263 @@ export function installBrowserTauriBackend() {
       store.meetings = existing
         ? store.meetings.map((meeting) => meeting.id === saved.id ? saved : meeting)
         : [...store.meetings, saved];
+      syncMeetingEvent(saved);
+      pushDeferredToNext(saved);
       persist();
       return saved;
     },
     delete_meeting: (a) => {
       store.meetings = store.meetings.filter((meeting) => meeting.id !== a.id);
+      dropMeetingEvent(String(a.id));
       persist();
+    },
+    delete_meetings: (a) => {
+      const ids = new Set(((a.ids as string[]) ?? []).map(String));
+      const before = store.meetings.length;
+      store.meetings = store.meetings.filter((meeting) => !ids.has(String(meeting.id)));
+      ids.forEach(dropMeetingEvent);
+      persist();
+      return before - store.meetings.length;
     },
     export_meeting: (a) => {
       const meeting = store.meetings.find((row) => row.id === a.id);
       if (!meeting) throw { code: 'not_found', message: '会议不存在。' };
       return { path: String(a.path ?? ''), bytes: JSON.stringify(meeting).length };
     },
+    list_meeting_series: () => store.meetingSeries,
+    save_meeting_series: (a) => {
+      const draft = a.draft as Dict;
+      const title = String(draft.title ?? '').trim();
+      if (!title) throw { code: 'validation_error', field: 'title', message: '会议标题不能为空。' };
+      const existing = a.id ? store.meetingSeries.find((row) => row.id === a.id) : undefined;
+      const saved: Dict = {
+        ...(existing ?? { id: id('series'), createdAt: nowIso() }),
+        title,
+        unit: String(draft.unit ?? ''),
+        agenda: String(draft.agenda ?? ''),
+        location: String(draft.location ?? ''),
+        weekday: Number(draft.weekday ?? 0),
+        startTime: String(draft.startTime ?? '09:00'),
+        endTime: String(draft.endTime ?? '10:00'),
+        cadence: String(draft.cadence ?? 'weekly'),
+        anchorDate: String(draft.anchorDate ?? new Date().toISOString().slice(0, 10)),
+        projectId: (draft.projectId as string | null) ?? null,
+        secretaryContactId: (draft.secretaryContactId as string | null) ?? null,
+        secretaryName: String(draft.secretaryName ?? ''),
+        secretaryRole: String(draft.secretaryRole ?? ''),
+        secretaryPhone: String(draft.secretaryPhone ?? ''),
+        attendees: ((draft.attendees as Dict[]) ?? []).map((attendee) => ({
+          contactId: String(attendee.contactId ?? ''),
+          required: attendee.required !== false
+        })),
+        active: draft.active !== false,
+        untilDate: draft.untilDate ? String(draft.untilDate) : null,
+        agendaItems: ((draft.agendaItems as string[]) ?? []).map((item) => String(item).trim()).filter(Boolean),
+        updatedAt: nowIso()
+      };
+      store.meetingSeries = existing
+        ? store.meetingSeries.map((row) => row.id === saved.id ? saved : row)
+        : [...store.meetingSeries, saved];
+      syncSeriesFuture(existing, saved);
+      handlers.generate_meeting_occurrences({ seriesId: saved.id, weeksAhead: 8 });
+      persist();
+      return saved;
+    },
+    delete_meeting_series: (a) => {
+      const removed = store.meetings.filter((row) => row.seriesId === a.id).map((row) => String(row.id));
+      store.meetingSeries = store.meetingSeries.filter((row) => row.id !== a.id);
+      store.meetings = store.meetings.filter((row) => row.seriesId !== a.id);
+      removed.forEach(dropMeetingEvent);
+      persist();
+    },
+    generate_meeting_occurrences: (a) => {
+      const weeks = Number(a.weeksAhead ?? 8) || 8;
+      const series = a.seriesId
+        ? store.meetingSeries.filter((row) => row.id === a.seriesId)
+        : store.meetingSeries;
+      let created = 0;
+      const today = new Date();
+      const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+      for (const entry of series) {
+        if (entry.active === false) continue;
+        const until = entry.untilDate
+          ? new Date(`${String(entry.untilDate)}T23:59`)
+          : new Date(start.getTime() + weeks * 7 * 86_400_000);
+        if (Number.isNaN(until.getTime()) || until < start) continue;
+        const dates: Date[] = [];
+        if (entry.cadence === 'monthly') {
+          for (let offset = 0; offset <= weeks; offset += 1) {
+            const probe = new Date(start.getFullYear(), start.getMonth() + offset, 1);
+            if (probe > until) break;
+            dates.push(probe);
+          }
+        } else {
+          const anchor = new Date(`${entry.anchorDate}T00:00`);
+          const step = entry.cadence === 'biweekly' ? 14 : 7;
+          let cursor = new Date(anchor);
+          if (cursor < start) {
+            const diff = Math.ceil((start.getTime() - anchor.getTime()) / 86_400_000 / step);
+            cursor = new Date(anchor.getTime() + diff * step * 86_400_000);
+          }
+          while (cursor <= until) {
+            dates.push(new Date(cursor));
+            cursor = new Date(cursor.getTime() + step * 86_400_000);
+          }
+        }
+        for (const date of dates) {
+          const occurrence = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+          if (store.meetings.some((row) => row.seriesId === entry.id && row.occurrenceDate === occurrence)) continue;
+          const startsAt = `${occurrence}T${entry.startTime}`;
+          const occurrenceMeeting: Dict = {
+            id: id('meeting'),
+            title: entry.title,
+            agenda: entry.agenda ?? '',
+            minutes: '',
+            location: entry.location ?? '',
+            startsAt,
+            endsAt: `${occurrence}T${entry.endTime}`,
+            status: 'planned',
+            projectId: entry.projectId ?? null,
+            seriesId: entry.id,
+            occurrenceDate: occurrence,
+            secretaryContactId: entry.secretaryContactId ?? null,
+            secretaryName: entry.secretaryName ?? '',
+            secretaryRole: entry.secretaryRole ?? '',
+            secretaryPhone: entry.secretaryPhone ?? '',
+            rescheduleNote: '',
+            attendees: ((entry.attendees as Dict[]) ?? []).map((attendee) => ({
+              contactId: String(attendee.contactId ?? ''),
+              required: attendee.required !== false,
+              attendance: 'unknown',
+              lateMinutes: 0
+            })),
+            items: [],
+            createdAt: nowIso(),
+            updatedAt: nowIso()
+          };
+          addAgendaItems(occurrenceMeeting, [
+            ...seriesTemplateItems(entry),
+            ...deferredTitlesFor(String(entry.id), startsAt)
+          ]);
+          store.meetings.push(occurrenceMeeting);
+          syncMeetingEvent(occurrenceMeeting);
+          created += 1;
+        }
+      }
+      persist();
+      return created;
+    },
+    seed_meeting_plan: () => {
+      const plan: Array<[string, string, number, string, string, string, string, string, string, string]> = [
+        ['پروژه رواق امیرالمؤمنین', 'پروژه‌ها', 0, '06:30', '07:30', 'weekly', 'مدیرعامل، مدیر فنی و اجرایی، رئیس تولید، رئیس دفتر فنی، مسئول هر پروژه مرتبط، کارشناس کنترل پروژه', '', '', ''],
+        ['پروژه قم و سایر پروژه‌ها', 'پروژه‌ها', 0, '07:30', '08:30', 'weekly', 'مدیرعامل، مدیر فنی و اجرایی، رئیس تولید، رئیس دفتر فنی، مسئول هر پروژه مرتبط، کارشناس کنترل پروژه', '', '', ''],
+        ['پروژه کاظمین', 'پروژه‌ها', 0, '08:30', '09:30', 'weekly', 'مدیرعامل، مدیر فنی و اجرایی، رئیس تولید، رئیس دفتر فنی، مسئول هر پروژه مرتبط، کارشناس کنترل پروژه', '', '', ''],
+        ['بازرگانی', 'بازرگانی', 2, '06:30', '07:30', 'weekly', 'مدیرعامل، مدیر بازرگانی، کارشناس بازرگانی', '', '', ''],
+        ['امور مالی', 'مالی', 2, '07:30', '08:30', 'weekly', 'مدیرعامل، مدیر توسعه منابع و مدیریت، رئیس حسابداری، مدیر حسابرسی داخلی، مدیر طرح و برنامه', '', '', ''],
+        ['انبار', 'انبار', 2, '08:30', '09:30', 'weekly', 'مدیرعامل، مدیر توسعه منابع و مدیریت، رئیس حسابداری، مدیر حسابرسی داخلی، مدیر طرح و برنامه، مسئول انبار', '', '', ''],
+        ['تولید', 'تولید', 3, '06:30', '07:30', 'weekly', 'مدیرعامل، رئیس تولید، مسئولان خطوط تولید کاشی و چوب', '', '', ''],
+        ['توسعه', 'توسعه', 3, '07:30', '08:30', 'weekly', 'مدیرعامل، مدیر طرح و برنامه، رئیس امور اجرایی کارخانه، رئیس تولید', 'محمدرضا دایی صراف', 'مدیر طرح و برنامه', '09301333200'],
+        ['روابط عمومی (هفته اول چرخه)', 'روابط عمومی', 3, '08:30', '09:30', 'biweekly', 'مدیرعامل، مدیر طرح و برنامه، مدیر بازرگانی، کارشناس روابط عمومی', 'خانم آخوند شریف', 'کارشناس روابط عمومی', '09157218099'],
+        ['تعالی سازمانی (هفته دوم چرخه)', 'تعالی سازمانی', 3, '08:30', '09:30', 'biweekly', 'مدیرعامل، مدیر طرح و برنامه و تعالی سازمانی؛ سایر مدعوین بر اساس گزارش‌ها', 'محمدرضا دایی صراف', 'مدیر طرح و برنامه', '09301333200'],
+        ['شورای مدیران', 'شورای مدیران', 6, '08:00', '10:00', 'monthly', 'مدیرعامل، مدیر فنی و اجرایی، مدیر طرح و برنامه و تعالی سازمانی، مدیر بازرگانی، مدیر توسعه منابع و مدیریت', 'محمدرضا دایی صراف', 'مدیر طرح و برنامه', '09301333200']
+      ];
+      const today = new Date();
+      plan.forEach(([title, unit, weekday, startTime, endTime, cadence, members, secretaryName, secretaryRole, secretaryPhone], index) => {
+        if (store.meetingSeries.some((row) => row.title === title)) return;
+        const delta = (weekday + 7 - today.getDay()) % 7;
+        const anchor = new Date(today.getFullYear(), today.getMonth(), today.getDate() + delta + (cadence === 'biweekly' && index % 2 === 1 ? 7 : 0));
+        store.meetingSeries.push({
+          id: id('series'),
+          title,
+          unit,
+          agenda: members ? `اعضا و مدعوین: ${members}` : '',
+          location: '',
+          weekday,
+          startTime,
+          endTime,
+          cadence,
+          anchorDate: `${anchor.getFullYear()}-${String(anchor.getMonth() + 1).padStart(2, '0')}-${String(anchor.getDate()).padStart(2, '0')}`,
+          projectId: null,
+          secretaryContactId: null,
+          secretaryName,
+          secretaryRole,
+          secretaryPhone,
+          attendees: [],
+          active: true,
+          untilDate: null,
+          agendaItems: [],
+          createdAt: nowIso(),
+          updatedAt: nowIso()
+        });
+      });
+      persist();
+      return store.meetingSeries;
+    },
+    export_meeting_actions: (a) => ({ path: String(a.path ?? ''), bytes: store.meetings.length }),
+    export_meeting_schedule: (a) => ({ path: String(a.path ?? ''), bytes: store.meetingSeries.length }),
+    meeting_agenda_suggestions: (a) => {
+      const target = a.meetingId ? store.meetings.find((row) => row.id === a.meetingId) : undefined;
+      const seriesId = (a.seriesId as string | null) ?? (target?.seriesId as string | null) ?? null;
+      const title = target ? String(target.title) : null;
+      const before = target ? String(target.startsAt) : new Date().toISOString().slice(0, 16);
+      const today = new Date().toISOString().slice(0, 10);
+      const previous = store.meetings
+        .filter((row) => row.status !== 'cancelled' && String(row.startsAt) < before)
+        .filter((row) => seriesId ? row.seriesId === seriesId : title ? row.title === title : false)
+        .sort((left, right) => String(right.startsAt).localeCompare(String(left.startsAt)));
+      const seen = new Set<string>();
+      const suggestions: Dict[] = [];
+      for (const meeting of previous) {
+        for (const item of (meeting.items as Dict[]) ?? []) {
+          const status = String(item.status ?? 'open');
+          if (item.kind !== 'followup' || (status !== 'open' && status !== 'in_progress')) continue;
+          const itemTitle = String(item.title ?? '');
+          if (!itemTitle || seen.has(itemTitle)) continue;
+          seen.add(itemTitle);
+          const dueDate = (item.dueDate as string | null) ?? null;
+          suggestions.push({
+            sourceMeetingId: meeting.id,
+            sourceMeetingTitle: meeting.title,
+            sourceDate: meeting.startsAt,
+            title: itemTitle,
+            ownerContactId: (item.ownerContactId as string | null) ?? null,
+            dueDate,
+            status,
+            overdue: Boolean(dueDate && dueDate < today)
+          });
+        }
+      }
+      suggestions.sort((left, right) =>
+        Number(right.overdue) - Number(left.overdue) ||
+        String(left.dueDate ?? '9999').localeCompare(String(right.dueDate ?? '9999'))
+      );
+      return suggestions;
+    },
+    meeting_report: () => {
+      const today = new Date().toISOString().slice(0, 10);
+      return [...store.meetings]
+        .sort((left, right) => String(right.startsAt).localeCompare(String(left.startsAt)))
+        .map((meeting) => {
+          const attendees = (meeting.attendees as Dict[]) ?? [];
+          const items = ((meeting.items as Dict[]) ?? []).filter((item) => item.kind === 'followup');
+          const open = items.filter((item) => item.status === 'open' || item.status === 'in_progress');
+          return {
+            meetingId: meeting.id,
+            title: meeting.title,
+            startsAt: meeting.startsAt,
+            status: meeting.status,
+            attendees: attendees.length,
+            present: attendees.filter((row) => row.attendance === 'present').length,
+            late: attendees.filter((row) => row.attendance === 'late').length,
+            absent: attendees.filter((row) => row.attendance === 'absent' || row.attendance === 'excused').length,
+            actions: items.length,
+            actionsOpen: open.length,
+            actionsDone: items.filter((item) => item.status === 'done').length,
+            actionsOverdue: open.filter((item) => item.dueDate && String(item.dueDate) < today).length
+          };
+        });
+    },
+    export_meeting_report: (a) => ({ path: String(a.path ?? ''), bytes: store.meetings.length }),
     set_task_assignee: (a) => {
       const contactId = (a.contactId as string | null) ?? null;
       let updated: Dict | undefined;
@@ -1818,6 +2207,313 @@ export function installBrowserTauriBackend() {
       setTimeout(() => URL.revokeObjectURL(url), 0);
     },
     collect_attachment_garbage: () => 0,
+
+    // --- Workspace links, attachments and the timesheet -------------------
+    // These mirror the native commands closely enough for browser development;
+    // bytes for entity attachments reuse the same in-memory store as the
+    // editor's attachments, so they vanish on reload like the rest.
+    list_entity_attachments: (a) =>
+      store.entityAttachments
+        .filter((row) => row.entityType === a.entityType && row.entityId === a.entityId)
+        .map((row) => attachmentRecords.get(String(row.attachmentId)))
+        .filter(Boolean),
+    add_entity_attachment: (a) => {
+      const entityType = String(a.entityType);
+      const entityId = String(a.entityId);
+      const fileName = String(a.fileName ?? 'file');
+      const bytes = Uint8Array.from((a.bytes as number[]) ?? []);
+      if (!bytes.length) throw { code: 'validation_error', field: 'file', message: '文件内容为空。' };
+      if (bytes.length > 1024 * 1024) {
+        throw { code: 'validation_error', field: 'file', message: '文件超过 1 MB 上限，请压缩后重试。' };
+      }
+      if (!isAllowedAttachmentName(fileName)) {
+        throw { code: 'validation_error', field: 'file', message: '不支持该文件类型，只能上传办公文档与图片。' };
+      }
+      const match = /\.([A-Za-z0-9]{1,16})$/.exec(fileName);
+      const extension = match ? match[1].toLowerCase() : null;
+      const stem = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+      const attachmentId = extension ? `${stem}.${extension}` : stem;
+      const mime = extension && ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(extension)
+        ? `image/${extension === 'jpg' ? 'jpeg' : extension}`
+        : 'application/octet-stream';
+      const record = {
+        id: attachmentId,
+        fileName: fileName.split(/[\\/]/).pop() || 'file',
+        relPath: `attachments/${attachmentId}`,
+        byteSize: bytes.length,
+        mime,
+        createdAt: nowIso()
+      };
+      attachmentBytes.set(attachmentId, bytes);
+      attachmentRecords.set(attachmentId, record);
+      store.entityAttachments.push({ entityType, entityId, attachmentId, createdAt: nowIso() });
+      persist();
+      return record;
+    },
+    remove_entity_attachment: (a) => {
+      store.entityAttachments = store.entityAttachments.filter(
+        (row) =>
+          !(
+            row.entityType === a.entityType &&
+            row.entityId === a.entityId &&
+            row.attachmentId === a.attachmentId
+          )
+      );
+      persist();
+    },
+    list_entity_links: (a) => {
+      const resolve = (kind: unknown, targetId: unknown): Dict | null => {
+        const rows =
+          kind === 'task' ? store.tasks
+          : kind === 'project' ? store.projects
+          : kind === 'meeting' ? store.meetings
+          : kind === 'contact' ? store.contacts
+          : [];
+        const row = rows.find((item) => item.id === targetId);
+        if (!row) return null;
+        const title =
+          kind === 'task' || kind === 'meeting' ? String(row.title ?? '')
+          : String(row.name ?? '');
+        const subtitle =
+          kind === 'task' ? String(row.dueDate ?? '')
+          : kind === 'project' ? String(row.status ?? '')
+          : kind === 'meeting' ? String(row.startsAt ?? '').slice(0, 16)
+          : String(row.organization || row.phone || '');
+        return { entityType: kind, entityId: targetId, title, subtitle };
+      };
+      return store.entityLinks
+        .filter((row) => row.sourceType === a.entityType && row.sourceId === a.entityId)
+        .map((row) => resolve(row.targetType, row.targetId))
+        .filter(Boolean);
+    },
+    add_entity_link: (a) => {
+      const pairs = [
+        [a.sourceType, a.sourceId, a.targetType, a.targetId],
+        [a.targetType, a.targetId, a.sourceType, a.sourceId]
+      ];
+      for (const [sourceType, sourceId, targetType, targetId] of pairs) {
+        if (sourceType === targetType && sourceId === targetId) continue;
+        const exists = store.entityLinks.some(
+          (row) =>
+            row.sourceType === sourceType &&
+            row.sourceId === sourceId &&
+            row.targetType === targetType &&
+            row.targetId === targetId
+        );
+        if (!exists) {
+          store.entityLinks.push({ id: id('link'), sourceType, sourceId, targetType, targetId, createdAt: nowIso() });
+        }
+      }
+      persist();
+    },
+    remove_entity_link: (a) => {
+      store.entityLinks = store.entityLinks.filter(
+        (row) =>
+          !(
+            ((row.sourceType === a.sourceType && row.sourceId === a.sourceId &&
+              row.targetType === a.targetType && row.targetId === a.targetId) ||
+              (row.sourceType === a.targetType && row.sourceId === a.targetId &&
+                row.targetType === a.sourceType && row.targetId === a.sourceId))
+          )
+      );
+      persist();
+    },
+    search_entity_links: (a) => {
+      const query = String(a.query ?? '').trim().toLowerCase();
+      if (!query) return [];
+      const limit = Number(a.limit ?? 12);
+      const out: Dict[] = [];
+      const push = (kind: string, row: Dict) => {
+        if (kind === a.excludeType && row.id === a.excludeId) return;
+        if (kind === 'task' && row.archivedAt) return;
+        if (kind === 'project' && row.archivedAt) return;
+        const title = String(kind === 'task' || kind === 'meeting' ? row.title ?? '' : row.name ?? '');
+        if (!title.toLowerCase().includes(query)) return;
+        out.push({ entityType: kind, entityId: row.id, title, subtitle: '' });
+      };
+      store.tasks.forEach((row) => push('task', row));
+      store.projects.forEach((row) => push('project', row));
+      store.meetings.forEach((row) => push('meeting', row));
+      store.contacts.forEach((row) => push('contact', row));
+      return out.slice(0, limit);
+    },
+    start_time_entry: (a) => {
+      store.timeEntries = store.timeEntries.map((row) =>
+        row.endedAt == null ? { ...row, endedAt: nowIso() } : row
+      );
+      const taskId = (a.taskId as string | null) ?? null;
+      const task = taskId ? store.tasks.find((row) => row.id === taskId) : undefined;
+      const entry = {
+        id: id('time'),
+        taskId,
+        projectId: (task?.projectId as string | null) ?? null,
+        startedAt: nowIso(),
+        endedAt: null,
+        note: String(a.note ?? ''),
+        createdAt: nowIso()
+      };
+      store.timeEntries.push(entry);
+      persist();
+      return entry;
+    },
+    stop_time_entry: (a) => {
+      void a;
+      let stopped: Dict | null = null;
+      store.timeEntries = store.timeEntries.map((row) => {
+        if (row.endedAt != null) return row;
+        stopped = { ...row, endedAt: nowIso() };
+        return stopped;
+      });
+      persist();
+      return stopped;
+    },
+    get_running_time_entry: () => {
+      const row = store.timeEntries.find((entry) => entry.endedAt == null);
+      if (!row) return null;
+      const task = row.taskId ? store.tasks.find((item) => item.id === row.taskId) : undefined;
+      const project = row.projectId ? store.projects.find((item) => item.id === row.projectId) : undefined;
+      const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(String(row.startedAt))) / 1000));
+      return {
+        ...row,
+        taskTitle: task ? task.title ?? null : null,
+        projectName: project ? project.name ?? null : null,
+        seconds,
+        running: true
+      };
+    },
+    list_time_entries: (a) => {
+      const from = String(a.from ?? '');
+      const to = String(a.to ?? '');
+      return store.timeEntries
+        .filter((row) => String(row.startedAt) >= from && String(row.startedAt) < to)
+        .map((row) => {
+          const task = row.taskId ? store.tasks.find((item) => item.id === row.taskId) : undefined;
+          const project = row.projectId ? store.projects.find((item) => item.id === row.projectId) : undefined;
+          const end = row.endedAt ? Date.parse(String(row.endedAt)) : Date.now();
+          return {
+            ...row,
+            taskTitle: task ? task.title ?? null : null,
+            projectName: project ? project.name ?? null : null,
+            seconds: Math.max(0, Math.floor((end - Date.parse(String(row.startedAt))) / 1000)),
+            running: row.endedAt == null
+          };
+        });
+    },
+    get_time_summary: (a) => {
+      const entries = (handlers.list_time_entries as (args: Dict) => Dict[])(a);
+      const byProject = new Map<string, Dict>();
+      const byDay = new Map<string, number>();
+      let total = 0;
+      for (const entry of entries) {
+        total += Number(entry.seconds ?? 0);
+        const key = String(entry.projectId ?? '');
+        const bucket = byProject.get(key) ?? {
+          projectId: entry.projectId ?? null,
+          projectName: entry.projectName ?? 'بدون پروژه',
+          seconds: 0
+        };
+        bucket.seconds = Number(bucket.seconds) + Number(entry.seconds ?? 0);
+        byProject.set(key, bucket);
+        const day = String(entry.startedAt).slice(0, 10);
+        byDay.set(day, (byDay.get(day) ?? 0) + Number(entry.seconds ?? 0));
+      }
+      return {
+        totalSeconds: total,
+        entryCount: entries.length,
+        byProject: [...byProject.values()],
+        byDay: [...byDay.entries()].map(([date, seconds]) => ({ date, seconds })),
+        running: handlers.get_running_time_entry({})
+      };
+    },
+    delete_time_entry: (a) => {
+      store.timeEntries = store.timeEntries.filter((row) => row.id !== a.id);
+      persist();
+    },
+    get_dashboard_snapshot: () => {
+      const now = new Date();
+      const iso = (date: Date) =>
+        `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+      const today = iso(now);
+      const active = store.tasks.filter((task) => !task.archivedAt && task.completed !== true);
+      const overdue = active.filter((task) => typeof task.dueDate === 'string' && task.dueDate && String(task.dueDate).slice(0, 10) < today);
+      const dueToday = active.filter((task) => String(task.dueDate ?? '').slice(0, 10) === today);
+      const completedToday = store.tasks.filter(
+        (task) => typeof task.completedAt === 'string' && String(task.completedAt).slice(0, 10) === today
+      );
+      const week = Array.from({ length: 7 }, (_, index) => {
+        const date = new Date(now);
+        date.setDate(now.getDate() - (6 - index));
+        const day = iso(date);
+        return {
+          date: day,
+          due: store.tasks.filter((task) => String(task.dueDate ?? '').slice(0, 10) === day).length,
+          completed: store.tasks.filter((task) => String(task.completedAt ?? '').slice(0, 10) === day).length
+        };
+      });
+      const trend = Array.from({ length: 14 }, (_, index) => {
+        const date = new Date(now);
+        date.setDate(now.getDate() - (13 - index));
+        const day = iso(date);
+        return {
+          date: day,
+          due: 0,
+          completed: store.tasks.filter((task) => String(task.completedAt ?? '').slice(0, 10) === day).length
+        };
+      });
+      const running = handlers.get_running_time_entry({}) as Dict | null;
+      const secondsOf = (row: Dict) => {
+        const end = row.endedAt ? Date.parse(String(row.endedAt)) : Date.now();
+        return Math.max(0, Math.floor((end - Date.parse(String(row.startedAt))) / 1000));
+      };
+      const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime();
+      const todaySeconds = store.timeEntries
+        .filter((row) => String(row.startedAt ?? '').slice(0, 10) === today)
+        .reduce((total, row) => total + secondsOf(row), 0);
+      const weekSeconds = store.timeEntries
+        .filter((row) => Date.parse(String(row.startedAt)) >= weekStart)
+        .reduce((total, row) => total + secondsOf(row), 0);
+      return {
+        today,
+        generatedAt: nowIso(),
+        events: store.events
+          .filter((event) => String(event.startAt ?? '').slice(0, 10) === today)
+          .slice(0, 12)
+          .map((event) => ({
+            id: String(event.id),
+            title: String(event.title ?? ''),
+            startAt: String(event.startAt ?? ''),
+            endAt: String(event.endAt ?? ''),
+            allDay: event.allDay === true,
+            color: String(event.color ?? '#2563eb')
+          })),
+        tasks: {
+          open: active.length,
+          overdue: overdue.length,
+          dueToday: dueToday.length,
+          completedToday: completedToday.length
+        },
+        week,
+        trend,
+        projects: {
+          active: store.projects.filter((project) => !project.archivedAt && project.status !== 'done').length,
+          late: store.projects.filter(
+            (project) =>
+              !project.archivedAt &&
+              project.status !== 'done' &&
+              typeof project.dueDate === 'string' &&
+              String(project.dueDate).slice(0, 10) < today
+          ).length
+        },
+        finance: { receivable: 0, payable: 0 },
+        time: {
+          todaySeconds,
+          weekSeconds,
+          runningTask: running ? running.taskTitle ?? null : null,
+          runningProject: running ? running.projectName ?? null : null,
+          runningStartedAt: running ? running.startedAt ?? null : null
+        }
+      };
+    },
 
     // Software update check. The browser dev shim has no Cargo version and
     // should not hit the GitHub API on every page load, so it reports the

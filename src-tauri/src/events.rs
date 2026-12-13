@@ -14,7 +14,7 @@ const LOCAL_MINUTE_FORMAT: &str = "%Y-%m-%dT%H:%M";
 // 列顺序决定后续 `row.get(idx)` 的下标，务必与 read_series_row 中的索引一致。
 const EVENT_COLUMNS: &str = "id,title,start_at,end_at,start_tz,end_tz,start_utc,end_utc,\
                              all_day,category,color,linked_task_id,note,reminders,\
-                             created_at,updated_at,rrule,recurrence_final_at,rdate,exdate";
+                             created_at,updated_at,rrule,recurrence_final_at,rdate,exdate,meeting_id";
 
 /// 提醒偏移量的上限：四周（分钟）。超过即视为无意义的提醒。
 pub const MAX_REMINDER_MINUTES: i64 = 4 * 7 * 24 * 60;
@@ -97,6 +97,7 @@ struct SeriesRow {
     rrule: Option<String>,
     rdate: Vec<String>,
     exdate: Vec<String>,
+    meeting_id: Option<String>,
 }
 
 /// 解析 rdate/exdate 存储列（JSON 数组的钟面串）。空串/损坏值一律视为空列表。
@@ -126,6 +127,7 @@ fn read_series_row(row: &Row<'_>) -> rusqlite::Result<SeriesRow> {
         rrule: row.get(16)?,
         rdate: parse_json_list(row.get(18)?),
         exdate: parse_json_list(row.get(19)?),
+        meeting_id: row.get(20)?,
     })
 }
 
@@ -208,6 +210,7 @@ fn event_from_series_row(row: &SeriesRow, occurrence_wall: Option<&str>) -> Even
             .or_else(|| is_series.then(|| row.start_wall.clone())),
         is_overridden: false,
         subscription_id: None,
+        meeting_id: row.meeting_id.clone(),
     }
 }
 

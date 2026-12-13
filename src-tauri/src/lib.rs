@@ -13,8 +13,11 @@ mod color;
 mod commands;
 mod contact_categories;
 mod contacts;
+mod dashboard;
 mod db;
 mod error;
+mod entity_attachments;
+mod entity_links;
 mod event_exceptions;
 mod events;
 mod feedback;
@@ -72,6 +75,7 @@ mod subscriptions;
 mod sync;
 mod task_recurrence;
 mod task_workspace;
+mod timesheet;
 mod vault;
 mod time;
 mod timezone;
@@ -339,7 +343,7 @@ fn run_desktop() {
             }
             startup_log("setup: snapshot done");
             let mut connection =
-                open_database(database_path).expect("failed to open database");
+                open_database(database_path.clone()).expect("failed to open database");
             startup_log("setup: database open");
             if let Err(error) = stickers::collect_startup_garbage(
                 &mut connection,
@@ -485,6 +489,7 @@ fn run_desktop() {
             // Optional online sync, same contract as the desktop: off unless the
             // user signed in and switched it on in Settings.
             let sync_handle = app.handle().clone();
+            let sync_database = database_path.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(20));
                 loop {
@@ -495,10 +500,10 @@ fn run_desktop() {
                         .map(|connection| sync::is_enabled(&connection))
                         .unwrap_or(false);
                     if enabled {
-                        let outcome = sync_handle
-                            .state::<AppDb>()
-                            .0
-                            .lock()
+                        // The sync engine talks to the network. It must never run
+                        // on the UI's connection: a slow or unreachable server
+                        // would hold that lock and freeze every save and delete.
+                        let outcome = db::open_side_connection(&sync_database)
                             .ok()
                             .and_then(|mut connection| sync::run_engine(&mut connection).ok());
                         if let Some(outcome) = outcome {
@@ -543,6 +548,7 @@ fn run_desktop() {
             // Optional online sync. Off unless the user turned it on in
             // Settings → Online sync; the local database stays authoritative.
             let sync_handle = app.handle().clone();
+            let sync_database = database_path.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(20));
                 loop {
@@ -553,10 +559,10 @@ fn run_desktop() {
                         .map(|connection| sync::is_enabled(&connection))
                         .unwrap_or(false);
                     if enabled {
-                        let outcome = sync_handle
-                            .state::<AppDb>()
-                            .0
-                            .lock()
+                        // The sync engine talks to the network. It must never run
+                        // on the UI's connection: a slow or unreachable server
+                        // would hold that lock and freeze every save and delete.
+                        let outcome = db::open_side_connection(&sync_database)
                             .ok()
                             .and_then(|mut connection| sync::run_engine(&mut connection).ok());
                         if let Some(outcome) = outcome {
@@ -858,6 +864,20 @@ fn run_desktop() {
             task_workspace::delete_task,
             task_workspace::set_task_completed,
             task_workspace::set_task_recurrence,
+            dashboard::get_dashboard_snapshot,
+            entity_attachments::add_entity_attachment,
+            entity_attachments::list_entity_attachments,
+            entity_attachments::remove_entity_attachment,
+            entity_links::list_entity_links,
+            entity_links::add_entity_link,
+            entity_links::remove_entity_link,
+            entity_links::search_entity_links,
+            timesheet::start_time_entry,
+            timesheet::stop_time_entry,
+            timesheet::get_running_time_entry,
+            timesheet::list_time_entries,
+            timesheet::get_time_summary,
+            timesheet::delete_time_entry,
             search::search_all,
             backup::export_backup,
             backup::import_backup,
@@ -918,7 +938,18 @@ fn run_desktop() {
     meetings::list_meetings,
     meetings::save_meeting,
     meetings::delete_meeting,
+        meetings::delete_meetings,
     meetings::export_meeting,
+    meetings::list_meeting_series,
+    meetings::save_meeting_series,
+    meetings::delete_meeting_series,
+    meetings::generate_meeting_occurrences,
+    meetings::seed_meeting_plan,
+    meetings::export_meeting_actions,
+    meetings::export_meeting_schedule,
+    meetings::meeting_agenda_suggestions,
+    meetings::meeting_report,
+    meetings::export_meeting_report,
     task_workspace::list_task_events,
     task_workspace::set_task_delegate,
     task_workspace::list_tasks_assigned_to,
@@ -1258,7 +1289,7 @@ fn run_mobile() {
             db::adopt_legacy_database(&app_dir);
             let database_path = app_dir.join(db::DATABASE_FILE);
             let mut connection =
-                open_database(database_path).expect("failed to open database");
+                open_database(database_path.clone()).expect("failed to open database");
             if let Err(error) = stickers::collect_startup_garbage(
                 &mut connection,
                 &stickers::stickers_dir(&app_dir),
@@ -1491,6 +1522,20 @@ fn run_mobile() {
             task_workspace::delete_task,
             task_workspace::set_task_completed,
             task_workspace::set_task_recurrence,
+            dashboard::get_dashboard_snapshot,
+            entity_attachments::add_entity_attachment,
+            entity_attachments::list_entity_attachments,
+            entity_attachments::remove_entity_attachment,
+            entity_links::list_entity_links,
+            entity_links::add_entity_link,
+            entity_links::remove_entity_link,
+            entity_links::search_entity_links,
+            timesheet::start_time_entry,
+            timesheet::stop_time_entry,
+            timesheet::get_running_time_entry,
+            timesheet::list_time_entries,
+            timesheet::get_time_summary,
+            timesheet::delete_time_entry,
             search::search_all,
             backup::export_backup,
             backup::import_backup,
@@ -1551,7 +1596,18 @@ fn run_mobile() {
             meetings::list_meetings,
             meetings::save_meeting,
             meetings::delete_meeting,
+        meetings::delete_meetings,
             meetings::export_meeting,
+            meetings::list_meeting_series,
+            meetings::save_meeting_series,
+            meetings::delete_meeting_series,
+            meetings::generate_meeting_occurrences,
+            meetings::seed_meeting_plan,
+            meetings::export_meeting_actions,
+            meetings::export_meeting_schedule,
+            meetings::meeting_agenda_suggestions,
+            meetings::meeting_report,
+            meetings::export_meeting_report,
             task_workspace::list_task_events,
     task_workspace::set_task_delegate,
     task_workspace::list_tasks_assigned_to,

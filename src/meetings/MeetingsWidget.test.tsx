@@ -21,6 +21,13 @@ function meeting(overrides: Partial<Meeting> = {}): Meeting {
     endsAt: '2099-01-05T11:00',
     status: 'planned',
     projectId: null,
+    seriesId: null,
+    occurrenceDate: null,
+    secretaryContactId: null,
+    secretaryName: '',
+    secretaryRole: '',
+    secretaryPhone: '',
+    rescheduleNote: '',
     attendees: [],
     items: [],
     createdAt: '2026-11-01T08:00:00.000Z',
@@ -101,8 +108,9 @@ describe('MeetingsWidget', () => {
     const user = userEvent.setup();
     renderWidget(repository([meeting()]));
     await user.click(await screen.findByTestId('meetings-tile'));
-    expect(await screen.findByText('جلسهٔ هفتگی')).toBeInTheDocument();
-    expect(screen.getByText('اتاق ۲')).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('جلسهٔ هفتگی')).toBeInTheDocument();
+    expect(within(dialog).getByText('اتاق ۲')).toBeInTheDocument();
   });
 
   it('opens the editor for a new meeting', async () => {
@@ -111,5 +119,84 @@ describe('MeetingsWidget', () => {
     await user.click(await screen.findByTestId('meetings-tile'));
     await user.click(screen.getByRole('button', { name: '新建会议' }));
     expect(await screen.findByLabelText('主题')).toBeInTheDocument();
+  });
+
+  it('lists open follow-ups in the actions tab', async () => {
+    const user = userEvent.setup();
+    renderWidget(repository([meeting({
+      items: [{
+        id: 'i1',
+        kind: 'followup',
+        title: 'ارسال صورت‌جلسه',
+        ownerContactId: null,
+        dueDate: '2020-01-01',
+        taskId: null,
+        status: 'open',
+        progress: 30,
+        closedAt: null,
+        position: 0
+      }]
+    })]));
+    await user.click(await screen.findByTestId('meetings-tile'));
+    await user.click(screen.getAllByRole('tab')[1]);
+    expect(await screen.findByText('ارسال صورت‌جلسه')).toBeInTheDocument();
+  });
+
+  it('summarises attendance and actions per meeting in the report tab', async () => {
+    const user = userEvent.setup();
+    const repo = repository([meeting({ id: 'm1', title: 'جلسهٔ مالی' })]);
+    (repo as unknown as { meetingReport: () => Promise<unknown> }).meetingReport = vi.fn(async () => [{
+      meetingId: 'm1',
+      title: 'جلسهٔ مالی',
+      startsAt: '2026-11-20T09:00',
+      status: 'held',
+      attendees: 4,
+      present: 2,
+      late: 1,
+      absent: 1,
+      actions: 3,
+      actionsOpen: 2,
+      actionsDone: 1,
+      actionsOverdue: 1
+    }]);
+    renderWidget(repo);
+    await user.click(await screen.findByTestId('meetings-tile'));
+    await user.click(screen.getAllByRole('tab')[3]);
+    expect(await screen.findByText(/2 open actions/)).toBeInTheDocument();
+    expect(screen.getByText('3 of 4 present')).toBeInTheDocument();
+  });
+
+  it('deletes several meetings from the selection mode', async () => {
+    const user = userEvent.setup();
+    const repo = repository([
+      meeting({ id: 'a', title: 'جلسهٔ الف' }),
+      meeting({ id: 'b', title: 'جلسهٔ ب' })
+    ]);
+    const deleteMeetings = vi.fn(async (ids: string[]) => ids.length);
+    (repo as unknown as { deleteMeetings: typeof deleteMeetings }).deleteMeetings = deleteMeetings;
+    renderWidget(repo);
+    await user.click(await screen.findByTestId('meetings-tile'));
+    await user.click(screen.getByRole('button', { name: 'Select several' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select جلسهٔ الف' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select جلسهٔ ب' }));
+    await user.click(screen.getByRole('button', { name: 'Delete selected' }));
+    await user.click(await screen.findByRole('button', { name: '删除' }));
+    await waitFor(() => expect(deleteMeetings).toHaveBeenCalledWith(['a', 'b']));
+  });
+
+  it('moves a meeting and keeps the reason', async () => {
+    const user = userEvent.setup();
+    const repo = repository([meeting({ id: 'm1' })]);
+    const saveMeeting = vi.fn(async (_id: string | null, draft: unknown) => ({ ...meeting(), ...(draft as object) }));
+    (repo as unknown as { saveMeeting: typeof saveMeeting }).saveMeeting = saveMeeting;
+    renderWidget(repo);
+    await user.click(await screen.findByTestId('meetings-tile'));
+    await user.click(screen.getByRole('button', { name: 'Reschedule meeting' }));
+    const reason = await screen.findByLabelText('Reason for the change');
+    await user.type(reason, 'تعطیلی');
+    await user.click(screen.getByRole('button', { name: 'Move meeting' }));
+    await waitFor(() =>
+      expect(saveMeeting).toHaveBeenCalledWith('m1', expect.objectContaining({ rescheduleNote: 'تعطیلی' }))
+    );
   });
 });

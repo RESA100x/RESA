@@ -214,6 +214,11 @@ const MIGRATIONS: &[(i64, Migration)] = &[
     (62, migration_62_finance_loans),
     (63, migration_63_lessons_upgrade),
     (64, migration_64_lesson_taxonomy),
+    (65, migration_65_workspace_links),
+    (66, migration_66_meeting_series),
+    (67, migration_67_meeting_events),
+ (68, migration_68_meeting_reschedule),
+ (69, migration_69_series_horizon_agenda),
 ];
 
 // Rebuilding `tasks` drops the old table; with foreign keys on, that would
@@ -251,7 +256,7 @@ fn apply_migration(connection: &mut Connection, version: i64, apply: Migration) 
         transaction.commit()
     })();
     if foreign_keys_off && enforced {
-        connection.execute_batch("PRAGMA foreign_keys = ON;")?;
+        connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
     }
     result
 }
@@ -862,6 +867,22 @@ fn migration_24_assistant_watch_scope(transaction: &Transaction<'_>) -> Result<(
     crate::assistant::store::install_triggers(transaction)
 }
 
+/// A second connection for background work such as online sync. It skips the
+/// migrations (the UI connection already ran them) and only sets the pragmas a
+/// writer needs. Background jobs must use this instead of the shared UI
+/// connection: a slow or unreachable server would otherwise hold the UI lock
+/// and freeze every save, delete and dialog in the app.
+pub fn open_side_connection(path: &Path) -> Result<Connection> {
+    let connection = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+            | rusqlite::OpenFlags::SQLITE_OPEN_URI
+            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 8000;")?;
+    Ok(connection)
+}
+
 pub fn open_database(path: PathBuf) -> Result<Connection> {
     // Before the first destructive unified-task migration runs, copy the
     // database to a versioned backup so a failed or unwanted upgrade can be
@@ -869,7 +890,7 @@ pub fn open_database(path: PathBuf) -> Result<Connection> {
     // already at version 18+ has no pending destructive migration.
     back_up_before_unified_tasks(&path)?;
     let mut connection = Connection::open(&path)?;
-    connection.execute_batch("PRAGMA foreign_keys = ON;")?;
+    connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
     migrate(&mut connection)?;
     // Explicit debug-only opt-in: set NOWLY_RESET_DEVELOPMENT_TIME_V32 to the
     // absolute path of the known development nowly.sqlite before launching.
@@ -897,7 +918,12 @@ fn back_up_before_unified_tasks(path: &PathBuf) -> Result<()> {
     }
     // Open read-only to learn the current applied version without mutating.
     let current = {
-        let connection = Connection::open(path)?;
+        let connection = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+            | rusqlite::OpenFlags::SQLITE_OPEN_URI
+            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
         let has_migrations: bool = connection
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations')",
@@ -1283,6 +1309,7 @@ const SYNCED_TABLES: &[(&str, &str)] = &[
     ("meetings", "{row}.id"),
     ("meeting_attendees", "{row}.meeting_id || '|' || {row}.contact_id"),
     ("meeting_items", "{row}.id"),
+    ("meeting_series", "{row}.id"),
     ("books", "{row}.id"),
     ("plants", "{row}.id"),
     ("lessons", "{row}.id"),
@@ -1290,6 +1317,8 @@ const SYNCED_TABLES: &[(&str, &str)] = &[
     ("finance_payments", "{row}.id"),
     ("focus_sessions", "{row}.id"),
     ("custom_templates", "{row}.id"),
+    ("entity_links", "{row}.id"),
+    ("time_entries", "{row}.id"),
 ];
 
 /// Migration 58: the sync engine used to ship tasks, events and notes only.
@@ -1498,6 +1527,206 @@ fn migration_63_lessons_upgrade(transaction: &Transaction<'_>) -> Result<()> {
 /// Lessons gained user-defined categories and sources.
 fn migration_64_lesson_taxonomy(transaction: &Transaction<'_>) -> Result<()> {
     crate::lessons::upgrade_taxonomy(transaction)
+}
+
+/// Files and images attached to a task, project or meeting; the two-way links
+/// between modules; and the timesheet that records work done on a task.
+///
+/// Attachment bytes stay in the shared `<app-data>/attachments/` store, so this
+/// table only records ownership. `entity_links` keeps both directions of a link
+/// as their own row: reading "what is linked to this item" is then one indexed
+/// lookup instead of a union, and a link is visible from either side by
+/// construction.
+fn migration_65_workspace_links(transaction: &Transaction<'_>) -> Result<()> {
+    transaction.execute_batch(
+        "CREATE TABLE IF NOT EXISTS entity_attachments (
+            entity_type TEXT NOT NULL CHECK (entity_type IN ('task','project','meeting')),
+            entity_id TEXT NOT NULL,
+            attachment_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (entity_type, entity_id, attachment_id)
+         );
+         CREATE INDEX IF NOT EXISTS entity_attachments_attachment
+            ON entity_attachments(attachment_id);
+
+         CREATE TABLE IF NOT EXISTS entity_links (
+            id TEXT PRIMARY KEY,
+            source_type TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            target_type TEXT NOT NULL,
+            target_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (source_type, source_id, target_type, target_id)
+         );
+         CREATE INDEX IF NOT EXISTS entity_links_source
+            ON entity_links(source_type, source_id);
+
+         CREATE TABLE IF NOT EXISTS time_entries (
+            id TEXT PRIMARY KEY,
+            task_id TEXT,
+            project_id TEXT,
+            started_at TEXT NOT NULL,
+            ended_at TEXT,
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS time_entries_started ON time_entries(started_at);
+         CREATE INDEX IF NOT EXISTS time_entries_task ON time_entries(task_id);
+         CREATE INDEX IF NOT EXISTS time_entries_project ON time_entries(project_id);",
+    )?;
+    // Migration 58 wired every table it knew about generically; the two new
+    // data tables join the outbox here so a linked item and a recorded hour
+    // travel between devices with the rest of the workspace.
+    for &(name, id_expr) in SYNCED_TABLES {
+        if !matches!(name, "entity_links" | "time_entries") || !table_exists(transaction, name)? {
+            continue;
+        }
+        for (op, row, kind) in [
+            ("INSERT", "NEW", "upsert"),
+            ("UPDATE", "NEW", "upsert"),
+            ("DELETE", "OLD", "delete"),
+        ] {
+            transaction.execute_batch(&format!(
+                "CREATE TRIGGER IF NOT EXISTS sync_{name}_{trigger} AFTER {op} ON {name}
+                 WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
+                 BEGIN
+                    INSERT INTO sync_outbox(entity, record_id, op, changed_at)
+                    VALUES ('{name}', {expr}, '{kind}', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                    ON CONFLICT(entity, record_id) DO UPDATE
+                       SET op = '{kind}', changed_at = excluded.changed_at;
+                 END;",
+                trigger = op.to_lowercase(),
+                expr = id_expr.replace("{row}", row),
+            ))?;
+        }
+    }
+    Ok(())
+}
+
+/// Recurring meeting series (the weekly unit calendar), the secretary of each
+/// meeting, and the action lifecycle that lets a follow-up be chased to done.
+fn migration_66_meeting_series(transaction: &Transaction<'_>) -> Result<()> {
+    for (table, column, definition) in [
+        ("meetings", "series_id", "TEXT"),
+        ("meetings", "occurrence_date", "TEXT"),
+        ("meetings", "secretary_contact_id", "TEXT"),
+        ("meetings", "secretary_name", "TEXT NOT NULL DEFAULT ''"),
+        ("meetings", "secretary_role", "TEXT NOT NULL DEFAULT ''"),
+        ("meetings", "secretary_phone", "TEXT NOT NULL DEFAULT ''"),
+        ("meeting_items", "status", "TEXT NOT NULL DEFAULT 'open'"),
+        ("meeting_items", "progress", "INTEGER NOT NULL DEFAULT 0"),
+        ("meeting_items", "closed_at", "TEXT"),
+    ] {
+        if !column_exists(transaction, table, column)? {
+            transaction.execute_batch(&format!(
+                "ALTER TABLE {table} ADD COLUMN {column} {definition};"
+            ))?;
+        }
+    }
+    transaction.execute_batch(
+        "CREATE TABLE IF NOT EXISTS meeting_series (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            unit TEXT NOT NULL DEFAULT '',
+            agenda TEXT NOT NULL DEFAULT '',
+            location TEXT NOT NULL DEFAULT '',
+            weekday INTEGER NOT NULL,
+            start_time TEXT NOT NULL,
+            end_time TEXT NOT NULL,
+            cadence TEXT NOT NULL DEFAULT 'weekly',
+            anchor_date TEXT NOT NULL,
+            project_id TEXT,
+            secretary_contact_id TEXT,
+            secretary_name TEXT NOT NULL DEFAULT '',
+            secretary_role TEXT NOT NULL DEFAULT '',
+            secretary_phone TEXT NOT NULL DEFAULT '',
+            attendees TEXT NOT NULL DEFAULT '[]',
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+         );
+         CREATE UNIQUE INDEX IF NOT EXISTS idx_meetings_occurrence
+            ON meetings(series_id, occurrence_date) WHERE series_id IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS idx_meetings_series ON meetings(series_id);",
+    )?;
+    // Migration 58 wired every table it knew about; meeting_series is new, so
+    // its outbox triggers are created here to keep the calendar in sync.
+    for &(name, id_expr) in SYNCED_TABLES {
+        if name != "meeting_series" || !table_exists(transaction, name)? {
+            continue;
+        }
+        for (op, row, kind) in [
+            ("INSERT", "NEW", "upsert"),
+            ("UPDATE", "NEW", "upsert"),
+            ("DELETE", "OLD", "delete"),
+        ] {
+            transaction.execute_batch(&format!(
+                "CREATE TRIGGER IF NOT EXISTS sync_{name}_{trigger} AFTER {op} ON {name}
+                 WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
+                 BEGIN
+                    INSERT INTO sync_outbox(entity, record_id, op, changed_at)
+                    VALUES ('{name}', {expr}, '{kind}', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                    ON CONFLICT(entity, record_id) DO UPDATE
+                       SET op = '{kind}', changed_at = excluded.changed_at;
+                 END;",
+                trigger = op.to_lowercase(),
+                expr = id_expr.replace("{row}", row),
+            ))?;
+        }
+    }
+    Ok(())
+}
+
+/// Materialise every meeting as a real calendar row linked back to the
+/// meeting. That is what makes a meeting ring a reminder, appear in the
+/// status island and open its own dialog from a calendar chip — one source of
+/// truth instead of a front-end projection that no notification code can see.
+fn migration_67_meeting_events(transaction: &Transaction<'_>) -> Result<()> {
+    if !column_exists(transaction, "events", "meeting_id")? {
+        transaction.execute_batch("ALTER TABLE events ADD COLUMN meeting_id TEXT;")?;
+    }
+    transaction.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_events_meeting ON events(meeting_id)
+            WHERE meeting_id IS NOT NULL;
+         INSERT OR IGNORE INTO events(
+            id,title,start_at,end_at,start_tz,end_tz,start_utc,end_utc,all_day,category,
+            color,linked_task_id,note,reminders,created_at,updated_at,rrule,
+            recurrence_final_at,rdate,exdate,meeting_id)
+         SELECT 'meeting:'||m.id, m.title, m.starts_at, m.ends_at,
+                NULL,NULL,NULL,NULL,0,'',
+                CASE m.status WHEN 'held' THEN '#B8D935'
+                              WHEN 'cancelled' THEN '#9AA4B2'
+                              ELSE '#4F55DA' END,
+                NULL,'','[60]',m.created_at,m.updated_at,
+                NULL,NULL,NULL,NULL,m.id
+         FROM meetings m;",
+    )?;
+    Ok(())
+}
+
+/// A meeting can be moved (holiday, a manager's schedule change). The reason
+/// is kept next to the new time so the change stays explainable later.
+fn migration_68_meeting_reschedule(transaction: &Transaction<'_>) -> Result<()> {
+    if !column_exists(transaction, "meetings", "reschedule_note")? {
+        transaction.execute_batch(
+            "ALTER TABLE meetings ADD COLUMN reschedule_note TEXT NOT NULL DEFAULT '';",
+        )?;
+    }
+    Ok(())
+}
+
+/// A series now says how far ahead it should materialise meetings, and carries
+/// the standing agenda that every occurrence starts from.
+fn migration_69_series_horizon_agenda(transaction: &Transaction<'_>) -> Result<()> {
+    if !column_exists(transaction, "meeting_series", "until_date")? {
+        transaction.execute_batch("ALTER TABLE meeting_series ADD COLUMN until_date TEXT;")?;
+    }
+    if !column_exists(transaction, "meeting_series", "agenda_items")? {
+        transaction.execute_batch(
+            "ALTER TABLE meeting_series ADD COLUMN agenda_items TEXT NOT NULL DEFAULT '[]';",
+        )?;
+    }
+    Ok(())
 }
 
 fn migration_7_module_state(transaction: &Transaction<'_>) -> Result<()> {

@@ -128,6 +128,34 @@ export const tauriNowlyRepository: NowlyRepository = {
   restoreProject: (id) => invalidating(invoke('restore_project', { id })),
   getTaskReport: (days) => invoke('get_task_report', { days }),
   exportTaskReport: (path, days) => invoke('export_task_report', { path, days }),
+  listEntityAttachments: (entityType, entityId) =>
+    invoke('list_entity_attachments', { entityType, entityId }),
+  addEntityAttachment: (entityType, entityId, fileName, bytes) =>
+    invalidating(
+      invoke('add_entity_attachment', {
+        entityType,
+        entityId,
+        fileName,
+        bytes: Array.from(bytes)
+      })
+    ),
+  removeEntityAttachment: (entityType, entityId, attachmentId) =>
+    invalidating(invoke('remove_entity_attachment', { entityType, entityId, attachmentId })),
+  listEntityLinks: (entityType, entityId) => invoke('list_entity_links', { entityType, entityId }),
+  addEntityLink: (sourceType, sourceId, targetType, targetId) =>
+    invalidating(invoke('add_entity_link', { sourceType, sourceId, targetType, targetId })),
+  removeEntityLink: (sourceType, sourceId, targetType, targetId) =>
+    invalidating(invoke('remove_entity_link', { sourceType, sourceId, targetType, targetId })),
+  searchEntityLinks: (query, excludeType, excludeId, limit) =>
+    invoke('search_entity_links', { query, excludeType, excludeId, limit }),
+  startTimeEntry: (taskId, note) =>
+    moduleWrite('timesheet-changed', invoke('start_time_entry', { taskId, note })),
+  stopTimeEntry: () => moduleWrite('timesheet-changed', invoke('stop_time_entry')),
+  getRunningTimeEntry: () => invoke('get_running_time_entry'),
+  listTimeEntries: (from, to) => invoke('list_time_entries', { from, to }),
+  getTimeSummary: (from, to) => invoke('get_time_summary', { from, to }),
+  deleteTimeEntry: (id) => moduleWrite('timesheet-changed', invoke('delete_time_entry', { id })),
+  getDashboardSnapshot: () => invoke('get_dashboard_snapshot'),
   listPlants: () => invoke('list_plants'),
   createPlant: (draft) => plantWrite(invoke('create_plant', { draft })),
   updatePlant: (id, draft) => plantWrite(invoke('update_plant', { id, draft })),
@@ -157,7 +185,19 @@ export const tauriNowlyRepository: NowlyRepository = {
   listMeetings: () => invoke('list_meetings'),
   saveMeeting: (id, draft) => moduleWrite('meetings-changed', invoke('save_meeting', { id, draft })),
   deleteMeeting: (id) => moduleWrite('meetings-changed', invoke('delete_meeting', { id })),
+  deleteMeetings: (ids) => moduleWrite('meetings-changed', invoke('delete_meetings', { ids })),
   exportMeeting: (id, path) => invoke('export_meeting', { id, path }),
+  listMeetingSeries: () => invoke('list_meeting_series'),
+  saveMeetingSeries: (id, draft) => moduleWrite('meetings-changed', invoke('save_meeting_series', { id, draft })),
+  deleteMeetingSeries: (id) => moduleWrite('meetings-changed', invoke('delete_meeting_series', { id })),
+  generateMeetingOccurrences: (seriesId, weeksAhead) =>
+    moduleWrite('meetings-changed', invoke('generate_meeting_occurrences', { seriesId, weeksAhead })),
+  seedMeetingPlan: () => moduleWrite('meetings-changed', invoke('seed_meeting_plan')),
+  exportMeetingActions: (path) => invoke('export_meeting_actions', { path }),
+  exportMeetingSchedule: (path) => invoke('export_meeting_schedule', { path }),
+  meetingAgendaSuggestions: (seriesId, meetingId) => invoke('meeting_agenda_suggestions', { seriesId, meetingId }),
+  meetingReport: () => invoke('meeting_report'),
+  exportMeetingReport: (path) => invoke('export_meeting_report', { path }),
   listContacts: () => invoke<Contact[]>('list_contacts').then((rows) => rows.map(contactRow)),
   createContact: (draft) => moduleWrite('contacts-changed', invoke<Contact>('create_contact', { draft }).then(contactRow)),
   updateContact: (id, draft) => moduleWrite('contacts-changed', invoke<Contact>('update_contact', { id, draft }).then(contactRow)),

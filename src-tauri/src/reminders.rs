@@ -245,6 +245,7 @@ fn external_reminder_events(connection: &Connection) -> Result<Vec<Event>, Comma
             occurrence_start_at: Some(source_wall),
             is_overridden: false,
             subscription_id: Some(subscription_id),
+            meeting_id: None,
         });
     }
     Ok(out)
@@ -398,6 +399,7 @@ mod tests {
             occurrence_start_at: None,
             is_overridden: false,
             subscription_id: None,
+            meeting_id: None,
         }
     }
 

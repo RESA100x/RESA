@@ -391,8 +391,14 @@ pub fn sync_set_enabled(db: State<'_, AppDb>, enabled: bool) -> Result<SyncStatu
 pub async fn sync_now(app: tauri::AppHandle) -> Result<SyncOutcome, CommandError> {
     let handle = app.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
-        let db = app.state::<AppDb>();
-        let mut connection = db.0.lock().map_err(CommandError::database)?;
+        // Sync is network work; it runs on its own connection so a slow or
+        // unreachable server never blocks the UI's saves and deletes.
+        let directory = app.path().app_data_dir().map_err(|error| {
+            CommandError::sync(format!("مسیر دادهٔ برنامه پیدا نشد: {error}"))
+        })?;
+        let mut connection =
+            crate::db::open_side_connection(&directory.join(crate::db::DATABASE_FILE))
+                .map_err(CommandError::database)?;
         engine::run(&mut connection)
     })
     .await

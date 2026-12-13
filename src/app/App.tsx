@@ -52,8 +52,7 @@ import { ReportsWidget } from '../reports/ReportsWidget';
 import { ArchiveWidget } from '../archive/ArchiveWidget';
 import { ProjectsWidget } from '../projects/ProjectsWidget';
 import { MeetingsWidget } from '../meetings/MeetingsWidget';
-import { useMeetings } from '../meetings/useMeetings';
-import { meetingColor } from '../meetings/meeting-model';
+import { DashboardWidget } from '../dashboard/DashboardWidget';
 import { TimeSettingsDialog } from '../time/TimeSettingsDialog';
 import { useFocusTimer } from '../focus/FocusTimerContext';
 import { FocusStatisticsDialog } from '../focus/FocusStatisticsDialog';
@@ -159,7 +158,6 @@ function AppContent() {
   const tasksFeature = useWorkspaceTasks();
   const { refresh: refreshWorkspace, workspace: taskWorkspace } = useTaskWorkspace();
   const notesFeature = useNotes();
-  const meetingsFeature = useMeetings();
   const phonebook = useContacts();
   const library = useBooks();
   const lessonsFeature = useLessons();
@@ -190,29 +188,6 @@ function AppContent() {
     });
     return [
       ...events,
-      ...meetingsFeature.meetings.data.map((meeting) => ({
-        id: `meeting:${meeting.id}`,
-        meetingId: meeting.id,
-        title: meeting.title,
-        startAt: meeting.startsAt,
-        endAt: meeting.endsAt,
-        allDay: false,
-        category: '',
-        color: meetingColor(meeting.status),
-        note: '',
-        reminders: [],
-        createdAt: meeting.createdAt,
-        updatedAt: meeting.updatedAt,
-        recurrence: null,
-        startTz: null,
-        endTz: null,
-        rrule: null,
-        seriesId: null,
-        seriesStartAt: null,
-        occurrenceStartAt: null,
-        isOverridden: false,
-        subscriptionId: null
-      })),
       ...dueTasks.map((task) => ({
         id: `task:${task.id}`,
         taskId: task.id,
@@ -329,7 +304,7 @@ function AppContent() {
         subscriptionId: null
       }))
     ];
-  }, [events, meetingsFeature.meetings.data, taskWorkspace.data.tasks, phonebook.contacts.data, library.books.data, lessonsFeature.lessons.data, financeFeature.entries.data, eventsFeature.year, localeTag()]);
+  }, [events, taskWorkspace.data.tasks, phonebook.contacts.data, library.books.data, lessonsFeature.lessons.data, financeFeature.entries.data, eventsFeature.year, localeTag()]);
   const notes = notesFeature.notes.data;
   const [modal, setModal] = useState<ModalState>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -421,6 +396,7 @@ function AppContent() {
     modules.archive = <ArchiveWidget readOnly={windowMode === 'wallpaper' || isSwitchingWindowMode} mobile={mobileShell} />;
     modules.projects = <ProjectsWidget readOnly={windowMode === 'wallpaper' || isSwitchingWindowMode} mobile={mobileShell} />;
     modules.meetings = <MeetingsWidget readOnly={windowMode === 'wallpaper' || isSwitchingWindowMode} mobile={mobileShell} />;
+  modules.dashboard = <DashboardWidget readOnly={windowMode === 'wallpaper' || isSwitchingWindowMode} mobile={mobileShell} />;
   {
     modules.calendar = (
       <CalendarWidget

@@ -12,17 +12,18 @@ import { ko } from './locales/ko';
 import { zhHant } from './locales/zh-Hant';
 import { fa } from './locales/fa';
 import { lessonsFinance } from './locales/lessons-finance';
+import { workspace } from './locales/workspace';
 
 // Flat key -> string dictionaries per language. Keys use dot-namespaces by
 // feature for readability. Interpolation uses `{name}` placeholders resolved by
 // the `t()` helper.
 export const translations: Record<Language, Record<string, string>> = {
-  fa: { ...fa, ...lessonsFinance.fa, ...nativeErrorTranslations.fa },
-  fr: { ...fr, ...lessonsFinance.fr, ...nativeErrorTranslations.fr },
-  es: { ...es, ...lessonsFinance.es, ...nativeErrorTranslations.es },
-  ja: { ...ja, ...lessonsFinance.ja, ...nativeErrorTranslations.ja },
-  ko: { ...ko, ...lessonsFinance.ko, ...nativeErrorTranslations.ko },
-  'zh-Hant': { ...zhHant, ...lessonsFinance['zh-Hant'], ...nativeErrorTranslations['zh-Hant'] },
+  fa: { ...fa, ...lessonsFinance.fa, ...workspace.fa, ...nativeErrorTranslations.fa },
+  fr: { ...fr, ...lessonsFinance.fr, ...workspace.fr, ...nativeErrorTranslations.fr },
+  es: { ...es, ...lessonsFinance.es, ...workspace.es, ...nativeErrorTranslations.es },
+  ja: { ...ja, ...lessonsFinance.ja, ...workspace.ja, ...nativeErrorTranslations.ja },
+  ko: { ...ko, ...lessonsFinance.ko, ...workspace.ko, ...nativeErrorTranslations.ko },
+  'zh-Hant': { ...zhHant, ...lessonsFinance['zh-Hant'], ...workspace['zh-Hant'], ...nativeErrorTranslations['zh-Hant'] },
   zh: {
     ...nativeErrorTranslations.zh,
     ...lessonsFinance.zh,
@@ -31,6 +32,7 @@ export const translations: Record<Language, Record<string, string>> = {
     ...supplemental.zh,
     ...stickerTranslations.zh,
     ...scrollTranslations.zh,
+    ...workspace.zh,
     'welcome.title': '欢迎使用 RESA',
     'welcome.loading': '正在加载你的工作区…',
     'welcome.empty': '点击编辑布局，添加你的第一个模块',
@@ -2063,6 +2065,7 @@ export const translations: Record<Language, Record<string, string>> = {
   en: {
     ...nativeErrorTranslations.en,
     ...lessonsFinance.en,
+    ...workspace.en,
     ...timeTranslations.en,
     ...timeBarTranslations.en,
     ...supplemental.en,

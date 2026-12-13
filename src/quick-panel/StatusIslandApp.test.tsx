@@ -891,6 +891,62 @@ describe('screen status island windows', () => {
     expect(invocations('toggle_status_island_details')).toHaveLength(0);
   });
 
+  it('dismisses a reminder once even when the close control is clicked twice', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-12T14:18:00'));
+    let releaseDismiss: () => void = () => undefined;
+    const pending = new Promise<void>(resolve => { releaseDismiss = resolve; });
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'get_status_island_snapshot') {
+        return Promise.resolve(snapshotWith({ events: [reminderEvent] }));
+      }
+      if (command === 'dismiss_status_island_reminder') return pending;
+      return Promise.resolve(null);
+    });
+    render(<StatusIslandApp />);
+    await act(async () => { await Promise.resolve(); });
+
+    const dismiss = screen.getByRole('button', { name: '暂时隐藏：产品评审' });
+    fireEvent.click(dismiss);
+    fireEvent.click(dismiss);
+
+    // A second dismissal re-arms the native collapse with a fresh generation,
+    // which is what made the island look like it needed several clicks.
+    expect(invocations('dismiss_status_island_reminder')).toHaveLength(1);
+    await act(async () => { releaseDismiss(); await pending; });
+  });
+
+  it('finishes a collapse that native never reports', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-12T14:18:00'));
+    let open: (event: { payload: { generation: number; source: 'island'; identity: string | null; hovered: boolean } }) => void = () => undefined;
+    let close: (event: { payload: { generation: number; hideAfterCollapse: boolean; collapseToSummary: boolean } }) => void = () => undefined;
+    listenMock.mockImplementation((name: string, callback: () => void) => {
+      if (name === 'status-island-details-open') open = callback as typeof open;
+      if (name === 'status-island-details-close') close = callback as typeof close;
+      return Promise.resolve(() => undefined);
+    });
+    respondWith(snapshotWith({ events: [reminderEvent] }));
+    render(<StatusIslandApp />);
+    await act(async () => { await Promise.resolve(); });
+    invokeMock.mockClear();
+
+    await act(async () => {
+      open({ payload: { generation: 4, source: 'island', identity: null, hovered: false } });
+    });
+    await act(async () => {
+      close({ payload: { generation: 5, hideAfterCollapse: false, collapseToSummary: true } });
+    });
+    expect(document.querySelector('.status-rail__status-presence')).toHaveAttribute('data-anim', 'shrink');
+
+    await act(async () => { vi.advanceTimersByTime(900); });
+
+    // A lost completion event would leave the rail frozen mid-collapse and
+    // swallowing clicks, so the view finishes the collapse itself.
+    expect(invokeMock).toHaveBeenCalledWith('finish_status_island_details', { generation: 5 });
+    expect(document.querySelector('.status-rail__status-presence')).not.toHaveAttribute('data-anim');
+  });
+
   // Parking the surface. A press that is held becomes a move; a press that is not
   // stays a click, because the same pixels carry both.
   it('parks the island along the top edge after a long press and reports x travel only', async () => {

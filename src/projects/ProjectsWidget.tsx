@@ -1,5 +1,5 @@
 import { FolderOpen } from '../components/icons';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { formatNumber, t } from '../i18n';
 import { ProjectsDialog } from './ProjectsDialog';
 import { useProjects } from './useProjects';
@@ -10,7 +10,22 @@ import './projects.css';
 export function ProjectsWidget({ readOnly = false, mobile = false }: { readOnly?: boolean; mobile?: boolean }) {
   const { projects, reload, createProject, updateProject, archiveProject, restoreProject } = useProjects();
   const [open, setOpen] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const tileRef = useRef<HTMLButtonElement>(null);
+
+  // A link from another module can point at one project; the projects module
+  // owns the project card, so it is the one that opens it.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (!id) return;
+      setDetailId(id);
+      setOpen(true);
+      void reload();
+    };
+    window.addEventListener('resa-open-project', handler);
+    return () => window.removeEventListener('resa-open-project', handler);
+  }, [reload]);
 
   const activeCount = projects.data.filter((project) => !project.archivedAt).length;
   const failed = projects.status === 'error';
@@ -25,11 +40,15 @@ export function ProjectsWidget({ readOnly = false, mobile = false }: { readOnly?
       resource={projects}
       restoreFocusRef={tileRef}
       onRetry={reload}
-      onClose={() => setOpen(false)}
+      onClose={() => {
+        setOpen(false);
+        setDetailId(null);
+      }}
       onCreate={createProject}
       onUpdate={(project, draft) => updateProject(project.id, draft)}
       onArchive={archiveProject}
       onRestore={restoreProject}
+      initialDetailId={detailId}
     />
   );
 

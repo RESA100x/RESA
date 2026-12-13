@@ -15,6 +15,8 @@ import {
   projectProgress,
   type Project
 } from './project-model';
+import { EntityAttachments } from '../workspace/EntityAttachments';
+import { EntityLinks } from '../workspace/EntityLinks';
 
 type ProjectDetailDialogProps = {
   project: Project;
@@ -313,6 +315,9 @@ export function ProjectDetailDialog({
             </ul>
           )}
         </section>
+
+        <EntityAttachments entityType="project" entityId={project.id} />
+        <EntityLinks entityType="project" entityId={project.id} />
       </div>
     </Dialog>
   );
