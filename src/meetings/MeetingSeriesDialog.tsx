@@ -1,5 +1,5 @@
 import { Plus, Trash2, X } from '../components/icons';
-import { useId, useMemo, useState, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useState, type RefObject } from 'react';
 import { Dialog } from '../components/Dialog';
 import { DatePicker } from '../components/DatePicker';
 import { Select } from '../components/Select';
@@ -43,6 +43,7 @@ export function MeetingSeriesDialog({ seriesId, restoreFocusRef, onClose }: Meet
   const { projects } = useProjects();
   const existing: MeetingSeries | null = seriesId ? series.data.find((row) => row.id === seriesId) ?? null : null;
   const [form, setForm] = useState<MeetingSeriesDraft>(() => (existing ? seriesDraftOf(existing) : emptySeriesDraft()));
+  const [initialized, setInitialized] = useState(!seriesId);
   const [busy, setBusy] = useState(false);
   const [errorNote, setErrorNote] = useState('');
   const [statusNote, setStatusNote] = useState('');
@@ -52,6 +53,15 @@ export function MeetingSeriesDialog({ seriesId, restoreFocusRef, onClose }: Meet
   const [startOpen, setStartOpen] = useState(false);
   const [endOpen, setEndOpen] = useState(false);
 
+  // The series list arrives asynchronously; seed the form once it resolves.
+  // Without this the editor opened before the list loaded showed an empty
+  // draft even though the series already had a time, secretary and members.
+  useEffect(() => {
+    if (seriesId && !initialized && existing) {
+      setForm(seriesDraftOf(existing));
+      setInitialized(true);
+    }
+  }, [existing, initialized, seriesId]);
   const contactOptions = useMemo(
     () => contacts.data.map((contact) => ({ value: contact.id, label: contact.name })),
     [contacts.data]
@@ -176,7 +186,7 @@ export function MeetingSeriesDialog({ seriesId, restoreFocusRef, onClose }: Meet
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy}
+              disabled={busy || (Boolean(seriesId) && !initialized)}
               onClick={() => void runSave().then((saved) => { if (saved) onClose(); })}
             >
               {busy ? t('common.saving') : t('common.save')}
@@ -184,6 +194,9 @@ export function MeetingSeriesDialog({ seriesId, restoreFocusRef, onClose }: Meet
           </div>
         }
       >
+        {seriesId && !initialized ? (
+          <p className="empty-copy" role="status">{t('meeting.loading')}</p>
+        ) : (
         <div className="meeting-form">
           <div className="meeting-form__row">
             <label className="good-field meeting-form__title">
@@ -398,6 +411,7 @@ export function MeetingSeriesDialog({ seriesId, restoreFocusRef, onClose }: Meet
             </div>
           </section>
         </div>
+        )}
       </Dialog>
 
       {confirmDelete ? (

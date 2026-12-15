@@ -892,6 +892,10 @@ pub fn open_database(path: PathBuf) -> Result<Connection> {
     let mut connection = Connection::open(&path)?;
     connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
     migrate(&mut connection)?;
+    // Older builds generated series occurrences without copying the series
+    // attendee list onto dates that already existed. Repair those rows once per
+    // launch; a failure here must never block startup.
+    let _ = crate::meetings::repair_series_attendees(&connection);
     // Explicit debug-only opt-in: set NOWLY_RESET_DEVELOPMENT_TIME_V32 to the
     // absolute path of the known development nowly.sqlite before launching.
     // "1", relative paths, other databases and release builds never authorize

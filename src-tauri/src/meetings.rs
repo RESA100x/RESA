@@ -994,6 +994,20 @@ pub fn save_series_and_sync(
     Ok(series)
 }
 
+/// Repairs occurrences written by older builds, which copied the series title,
+/// time and secretary onto existing dates but not its attendee list. Safe to
+/// run on every launch: it only touches future, untouched planned meetings and
+/// never creates new ones.
+pub fn repair_series_attendees(connection: &Connection) -> Result<(), CommandError> {
+    let today = chrono::Local::now().date_naive().format("%Y-%m-%d").to_string();
+    for series in list_series(connection)? {
+        if series.active {
+            reconcile_series_attendees(connection, &series, &today)?;
+        }
+    }
+    Ok(())
+}
+
 fn add_missing_template_items(
     connection: &Connection,
     series: &MeetingSeries,
@@ -1047,6 +1061,66 @@ fn add_missing_template_items(
                 )
                 .map_err(CommandError::database)?;
             position += 1;
+        }
+    }
+    Ok(())
+}
+
+/// Brings the attendee list of untouched future occurrences in line with the
+/// series. Generation skips dates that already exist, so without this a
+/// meeting created before a member was added to the series never learns about
+/// that member — the calendar keeps showing the old list.
+fn reconcile_series_attendees(
+    connection: &Connection,
+    series: &MeetingSeries,
+    today: &str,
+) -> Result<(), CommandError> {
+    let ids: Vec<String> = connection
+        .prepare(
+            "SELECT id FROM meetings WHERE series_id=?1 AND status='planned'
+               AND substr(starts_at,1,10)>=?2 AND updated_at=created_at",
+        )
+        .map_err(CommandError::database)?
+        .query_map(params![series.id, today], |row| row.get(0))
+        .map_err(CommandError::database)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(CommandError::database)?;
+    for meeting_id in ids {
+        for attendee in &series.attendees {
+            connection
+                .execute(
+                    "INSERT OR IGNORE INTO meeting_attendees(meeting_id,contact_id,required,attendance,late_minutes)
+                     VALUES (?1,?2,?3,'unknown',0)",
+                    params![meeting_id, attendee.contact_id, i64::from(attendee.required)],
+                )
+                .map_err(CommandError::database)?;
+            connection
+                .execute(
+                    "UPDATE meeting_attendees SET required=?3
+                     WHERE meeting_id=?1 AND contact_id=?2 AND attendance='unknown'",
+                    params![meeting_id, attendee.contact_id, i64::from(attendee.required)],
+                )
+                .map_err(CommandError::database)?;
+        }
+        // Anyone the series dropped goes away too, unless their attendance was
+        // already recorded for this occurrence.
+        let current: Vec<String> = connection
+            .prepare("SELECT contact_id FROM meeting_attendees WHERE meeting_id=?1 AND attendance='unknown'")
+            .map_err(CommandError::database)?
+            .query_map([&meeting_id], |row| row.get(0))
+            .map_err(CommandError::database)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(CommandError::database)?;
+        for contact_id in current {
+            if series.attendees.iter().any(|attendee| attendee.contact_id == contact_id) {
+                continue;
+            }
+            connection
+                .execute(
+                    "DELETE FROM meeting_attendees WHERE meeting_id=?1 AND contact_id=?2",
+                    params![meeting_id, contact_id],
+                )
+                .map_err(CommandError::database)?;
         }
     }
     Ok(())
@@ -1319,6 +1393,10 @@ fn generate_series(
     if until < today {
         return Ok(0);
     }
+    // Occurrences that already exist are skipped below, so refresh their
+    // attendee lists first; otherwise members added to the series after the
+    // first generation never reach the calendar.
+    reconcile_series_attendees(connection, series, &today.format("%Y-%m-%d").to_string())?;
     let template = series_template_items(series);
     let mut created = 0;
     let now = now_utc();
@@ -2559,5 +2637,84 @@ mod tests {
         let synced = updated.iter().find(|meeting| meeting.id == second.id).unwrap();
         assert_eq!(synced.title, "جلسهٔ هفتگی با عنوان جدید");
         assert!(synced.starts_at.ends_with("T09:00"));
+    }
+
+    #[test]
+    fn adding_a_member_to_the_series_reaches_existing_occurrences() {
+        let mut connection = memory_db();
+        let mut draft = series_draft();
+        draft.until_date = Some(date_in(14));
+        let series = save_series(&mut connection, None, draft).unwrap();
+        generate(&mut connection, Some(&series.id), 8).unwrap();
+        assert!(series_meetings(&connection, &series.id)
+            .iter()
+            .all(|meeting| meeting.attendees.len() == 1));
+
+        let mut updated = series_draft();
+        updated.until_date = Some(date_in(14));
+        updated.attendees.push(MeetingSeriesAttendee {
+            contact_id: "c2".into(),
+            required: false,
+        });
+        save_series_and_sync(&mut connection, Some(&series.id), updated).unwrap();
+
+        for meeting in series_meetings(&connection, &series.id) {
+            assert_eq!(meeting.attendees.len(), 2, "{}", meeting.starts_at);
+            assert!(meeting
+                .attendees
+                .iter()
+                .any(|attendee| attendee.contact_id == "c2" && !attendee.required));
+        }
+    }
+
+    #[test]
+    fn dropping_a_member_keeps_recorded_attendance() {
+        let mut connection = memory_db();
+        let mut draft = series_draft();
+        draft.until_date = Some(date_in(14));
+        draft.attendees.push(MeetingSeriesAttendee {
+            contact_id: "c2".into(),
+            required: true,
+        });
+        let series = save_series(&mut connection, None, draft).unwrap();
+        generate(&mut connection, Some(&series.id), 8).unwrap();
+        let meetings = series_meetings(&connection, &series.id);
+        let first = meetings[0].clone();
+
+        // The first occurrence was already worked on: attendance recorded.
+        let mut held = draft_of(&first);
+        held.status = "held".into();
+        held.attendees
+            .iter_mut()
+            .find(|attendee| attendee.contact_id == "c2")
+            .unwrap()
+            .attendance = "present".into();
+        save(&mut connection, Some(&first.id), held).unwrap();
+
+        let mut updated = series_draft();
+        updated.until_date = Some(date_in(14));
+        save_series_and_sync(&mut connection, Some(&series.id), updated).unwrap();
+
+        let after = series_meetings(&connection, &series.id);
+        let kept = after.iter().find(|meeting| meeting.id == first.id).unwrap();
+        assert!(kept
+            .attendees
+            .iter()
+            .any(|attendee| attendee.contact_id == "c2" && attendee.attendance == "present"));
+        let future = after.iter().find(|meeting| meeting.id != first.id).unwrap();
+        assert!(future.attendees.iter().all(|attendee| attendee.contact_id != "c2"));
+    }
+
+    #[test]
+    fn startup_repair_backfills_attendees_on_stale_occurrences() {
+        let mut connection = memory_db();
+        let series = save_series(&mut connection, None, series_draft()).unwrap();
+        generate(&mut connection, Some(&series.id), 4).unwrap();
+        // An older build left the generated dates without the series members.
+        connection.execute("DELETE FROM meeting_attendees", []).unwrap();
+        repair_series_attendees(&connection).unwrap();
+        let meetings = series_meetings(&connection, &series.id);
+        assert!(!meetings.is_empty());
+        assert!(meetings.iter().all(|meeting| meeting.attendees.len() == 1));
     }
 }

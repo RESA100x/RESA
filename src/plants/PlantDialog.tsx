@@ -1,5 +1,5 @@
 import { X } from '../components/icons';
-import { useEffect, useId, useMemo, useState, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DatePicker } from '../components/DatePicker';
 import { Dialog } from '../components/Dialog';
@@ -56,10 +56,17 @@ function withDate(isoTimestamp: string, isoDate: string, now: Date) {
 
 export function PlantDialog({ mode, restoreFocusRef, onClose, onCreate, onUpdate, onDelete }: PlantDialogProps) {
   const now = useMemo(() => new Date(), []);
-  const initial = useMemo<PlantFormDraft>(
-    () => (mode.type === 'edit' ? plantToForm(mode.plant) : createPlantForm('monstera', now)),
-    [mode, now]
-  );
+  // Same rule as the contact form: a parent that rebuilds `mode` on every
+  // render must not reset a half-filled draft or its selected species.
+  const modeKey = mode.type === 'edit' ? `edit:${mode.plant.id}` : 'create';
+  const initialRef = useRef<{ key: string; draft: PlantFormDraft } | null>(null);
+  if (initialRef.current?.key !== modeKey) {
+    initialRef.current = {
+      key: modeKey,
+      draft: mode.type === 'edit' ? plantToForm(mode.plant) : createPlantForm('monstera', now)
+    };
+  }
+  const initial = initialRef.current.draft;
   const [form, setForm] = useState<PlantFormDraft>(initial);
   const [fieldError, setFieldError] = useState<Partial<Record<keyof PlantFormDraft, string>>>({});
   const [dialogError, setDialogError] = useState('');

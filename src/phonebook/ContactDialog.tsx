@@ -128,10 +128,20 @@ export function ContactDialog({
   onUpdateCategory,
   onDeleteCategory
 }: ContactDialogProps) {
-  const initial = useMemo<ContactFormDraft>(
-    () => (mode.type === 'edit' ? contactToForm(mode.contact) : createContactForm()),
-    [mode]
-  );
+  // The parent can rebuild the `mode` object on every render (a contact card
+  // re-reads the directory in the background, for example). Recomputing the
+  // draft then would wipe whatever the user has typed and send the form back to
+  // its first tab, so the draft is keyed by the record being edited instead of
+  // by the prop's identity.
+  const modeKey = mode.type === 'edit' ? `edit:${mode.contact.id}` : 'create';
+  const initialRef = useRef<{ key: string; draft: ContactFormDraft } | null>(null);
+  if (initialRef.current?.key !== modeKey) {
+    initialRef.current = {
+      key: modeKey,
+      draft: mode.type === 'edit' ? contactToForm(mode.contact) : createContactForm()
+    };
+  }
+  const initial = initialRef.current.draft;
   const [form, setForm] = useState<ContactFormDraft>(initial);
   const [fieldError, setFieldError] = useState<ContactFieldErrors>({});
   const [dialogError, setDialogError] = useState('');
