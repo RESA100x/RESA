@@ -114,8 +114,6 @@ export const tauriNowlyRepository: NowlyRepository = {
   setTaskStatus: (id, status) => invalidating(invoke('set_task_status', { id, status })),
   setTaskProject: (id, projectId) => invalidating(invoke('set_task_project', { id, projectId })),
   setTaskAssignee: (id, contactId) => invalidating(invoke('set_task_assignee', { id, contactId })),
-  setTaskDelegate: (id, assigneeUserId, delegatedBy) =>
-    invalidating(invoke('set_task_delegate', { id, assigneeUserId, delegatedBy })),
   listTaskEvents: (taskId) => invoke('list_task_events', { taskId }),
   listTaskArchive: () => invoke('list_task_archive'),
   setTaskArchiveReason: (id, reason) => invalidating(invoke('set_task_archive_reason', { id, reason })),
@@ -198,6 +196,8 @@ export const tauriNowlyRepository: NowlyRepository = {
   meetingAgendaSuggestions: (seriesId, meetingId) => invoke('meeting_agenda_suggestions', { seriesId, meetingId }),
   meetingReport: () => invoke('meeting_report'),
   exportMeetingReport: (path) => invoke('export_meeting_report', { path }),
+  promoteMeetingItemToNextAgenda: (itemId) =>
+    moduleWrite('meetings-changed', invoke('promote_meeting_item_to_next_agenda', { itemId })),
   listContacts: () => invoke<Contact[]>('list_contacts').then((rows) => rows.map(contactRow)),
   createContact: (draft) => moduleWrite('contacts-changed', invoke<Contact>('create_contact', { draft }).then(contactRow)),
   updateContact: (id, draft) => moduleWrite('contacts-changed', invoke<Contact>('update_contact', { id, draft }).then(contactRow)),

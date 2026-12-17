@@ -134,6 +134,7 @@ describe('MeetingsWidget', () => {
         status: 'open',
         progress: 30,
         closedAt: null,
+        carriedFromMeetingId: null,
         position: 0
       }]
     })]));

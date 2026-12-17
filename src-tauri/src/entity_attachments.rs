@@ -25,6 +25,7 @@ pub enum EntityKind {
     Task,
     Project,
     Meeting,
+    MeetingItem,
 }
 
 impl EntityKind {
@@ -33,6 +34,7 @@ impl EntityKind {
             "task" => Ok(Self::Task),
             "project" => Ok(Self::Project),
             "meeting" => Ok(Self::Meeting),
+            "meeting_item" => Ok(Self::MeetingItem),
             _ => Err(CommandError::validation(
                 "entityType",
                 "نوع مورد پشتیبانی نمی‌شود.",
@@ -45,6 +47,7 @@ impl EntityKind {
             Self::Task => "task",
             Self::Project => "project",
             Self::Meeting => "meeting",
+            Self::MeetingItem => "meeting_item",
         }
     }
 
@@ -54,6 +57,7 @@ impl EntityKind {
             Self::Task => "tasks",
             Self::Project => "projects",
             Self::Meeting => "meetings",
+            Self::MeetingItem => "meeting_items",
         }
     }
 }

@@ -91,7 +91,8 @@ describe('validateMeetingDraft', () => {
         taskId: null,
         status: 'open' as const,
         progress: 0,
-        closedAt: null
+        closedAt: null,
+        carriedFromMeetingId: null
       }]
     };
     expect(validateMeetingDraft(invalid)?.field).toBe('items');
@@ -116,8 +117,8 @@ describe('itemsOf', () => {
   it('splits agenda from follow-ups', () => {
     const row = meeting({
       items: [
-        { id: '1', kind: 'agenda', title: 'a', ownerContactId: null, dueDate: null, taskId: null, status: 'open', progress: 0, closedAt: null, position: 0 },
-        { id: '2', kind: 'followup', title: 'b', ownerContactId: null, dueDate: null, taskId: null, status: 'open', progress: 0, closedAt: null, position: 1 }
+        { id: '1', kind: 'agenda', title: 'a', ownerContactId: null, dueDate: null, taskId: null, status: 'open', progress: 0, closedAt: null, carriedFromMeetingId: null, position: 0 },
+        { id: '2', kind: 'followup', title: 'b', ownerContactId: null, dueDate: null, taskId: null, status: 'open', progress: 0, closedAt: null, carriedFromMeetingId: null, position: 1 }
       ]
     });
     expect(itemsOf(row, 'agenda').map((item) => item.id)).toEqual(['1']);
@@ -129,8 +130,8 @@ describe('follow-up actions', () => {
   it('flags overdue open actions and counts them', () => {
     const row = meeting({
       items: [
-        { id: '1', kind: 'followup', title: 'late', ownerContactId: null, dueDate: '2026-11-01', taskId: null, status: 'open', progress: 20, closedAt: null, position: 0 },
-        { id: '2', kind: 'followup', title: 'done', ownerContactId: null, dueDate: '2026-11-01', taskId: null, status: 'done', progress: 100, closedAt: '2026-11-02', position: 1 }
+        { id: '1', kind: 'followup', title: 'late', ownerContactId: null, dueDate: '2026-11-01', taskId: null, status: 'open', progress: 20, closedAt: null, carriedFromMeetingId: null, position: 0 },
+        { id: '2', kind: 'followup', title: 'done', ownerContactId: null, dueDate: '2026-11-01', taskId: null, status: 'done', progress: 100, closedAt: '2026-11-02', carriedFromMeetingId: null, position: 1 }
       ]
     });
     const actions = collectActions([row], now);

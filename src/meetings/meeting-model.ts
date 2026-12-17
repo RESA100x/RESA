@@ -10,7 +10,7 @@ import { t } from '../i18n';
 import type { HexColor } from '../lib/color';
 import { DESIGN_COLORS } from '../lib/color';
 
-export const MEETING_STATUSES = ['planned', 'held', 'cancelled'] as const;
+export const MEETING_STATUSES = ['planned', 'held', 'held_late', 'cancelled'] as const;
 export type MeetingStatus = (typeof MEETING_STATUSES)[number];
 
 export const ATTENDANCE_STATES = ['unknown', 'present', 'late', 'absent', 'excused'] as const;
@@ -51,6 +51,8 @@ export type MeetingItem = {
   progress: number;
   closedAt: string | null;
   position: number;
+  /** The earlier meeting this agenda item was deferred from, if any. */
+  carriedFromMeetingId: string | null;
 };
 
 export type Meeting = {
@@ -90,6 +92,7 @@ export type MeetingItemDraft = {
   status: MeetingItemStatus;
   progress: number;
   closedAt: string | null;
+  carriedFromMeetingId: string | null;
 };
 
 export type MeetingDraft = {
@@ -182,6 +185,7 @@ export const MAX_LATE_MINUTES = 1_440;
 const statusKeys: Record<MeetingStatus, string> = {
   planned: 'meeting.status.planned',
   held: 'meeting.status.held',
+  held_late: 'meeting.status.heldLate',
   cancelled: 'meeting.status.cancelled'
 };
 
@@ -260,6 +264,7 @@ export function actionColor(status: ActionStatus): HexColor {
  *  cancelled one is muted so it never competes with real work. */
 export function meetingColor(status: MeetingStatus): HexColor {
   if (status === 'held') return DESIGN_COLORS.success;
+  if (status === 'held_late') return '#E0A23C';
   if (status === 'cancelled') return '#9AA4B2';
   return DESIGN_COLORS.info;
 }
@@ -368,7 +373,8 @@ export function draftOf(meeting: Meeting): MeetingDraft {
       taskId: item.taskId,
       status: item.status,
       progress: item.progress,
-      closedAt: item.closedAt
+      closedAt: item.closedAt,
+      carriedFromMeetingId: item.carriedFromMeetingId
     }))
   };
 }
@@ -525,7 +531,7 @@ export function reportTotals(rows: MeetingReportRow[]) {
     overdue: 0
   };
   for (const row of rows) {
-    if (row.status === 'held') totals.held += 1;
+    if (row.status === 'held' || row.status === 'held_late') totals.held += 1;
     totals.attendees += row.attendees;
     totals.present += row.present + row.late;
     totals.actions += row.actions;

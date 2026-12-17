@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 import { BarMenuSettings } from './BarMenuSettings';
 import { SoundSettingsPanel } from './SoundSettingsPanel';
 import { BackupPanel } from './BackupPanel';
-import { SyncPanel } from '../sync/SyncPanel';
 import { normalizeSoundSettings } from './sound-settings';
 import { normalizeBarMenu } from '../app/bar-menu';
 import { ShortcutRecorder, normalizeShortcut } from './ShortcutRecorder';
@@ -17,7 +16,7 @@ import { t, useTranslation, SUPPORTED_LANGUAGES, LOCALES, type Language } from '
 import { isMobileShell } from '../app/layout/platform';
 
 type Props={settings:AppSettings;monitors?:MonitorInfo[];onClose():void;onSave(settings:AppSettings):Promise<AppSettings>};
-type SettingsTab='interface'|'desktop'|'notifications'|'sound'|'shortcuts'|'data'|'sync';
+type SettingsTab='interface'|'desktop'|'notifications'|'sound'|'shortcuts'|'data';
 type ShortcutField='screenshotShortcut'|'screenshotHistoryShortcut'|'quickCreateEventShortcut'|'quickCreateTaskShortcut'|'quickCreateNoteShortcut';
 const QUICK_CREATE_SHORTCUTS=[
  {field:'quickCreateEventShortcut',id:'settings-quick-create-event-shortcut',label:'settings.quickCreateEventShortcut'},
@@ -57,7 +56,7 @@ export function SettingsDialog({settings,monitors=[],onClose,onSave}:Props){
   const [screenshotShortcut,screenshotHistoryShortcut,quickCreateEventShortcut,quickCreateTaskShortcut,quickCreateNoteShortcut]=shortcuts as string[];
   setSaving(true);setError(null);try{await onSave({...draft,screenshotShortcut,screenshotHistoryShortcut,quickCreateEventShortcut,quickCreateTaskShortcut,quickCreateNoteShortcut,quickPanelEnabled:true});onClose();}catch(reason){setError(typeof reason==='object'&&reason!==null&&'field'in reason&&(SHORTCUT_FIELDS as readonly string[]).includes(String(reason.field))?t('settings.shortcutConflict'):errorMessage(reason));}finally{setSaving(false)}
  }
- const allTabs:TabItem<SettingsTab>[]=[{id:'interface',label:t('settings.interface')},{id:'desktop',label:t('settings.desktopStartup')},{id:'notifications',label:t('settings.notifications')},{id:'sound',label:t('settings.sound')},{id:'shortcuts',label:t('settings.shortcuts')},{id:'data',label:t('settings.data')},{id:'sync',label:t('settings.sync')}];
+ const allTabs:TabItem<SettingsTab>[]=[{id:'interface',label:t('settings.interface')},{id:'desktop',label:t('settings.desktopStartup')},{id:'notifications',label:t('settings.notifications')},{id:'sound',label:t('settings.sound')},{id:'shortcuts',label:t('settings.shortcuts')},{id:'data',label:t('settings.data')}];
  const tabs=allTabs.filter(item=>!mobile||(item.id!=='desktop'&&item.id!=='shortcuts'));
  return <Dialog title={t('settings.title')} ariaLabelledBy="settings-title" onRequestClose={onClose} className="settings-dialog" headerActions={<button className="good-icon-button" aria-label={t('settings.close')} onClick={onClose}><X aria-hidden="true"/></button>} footer={<><button className="good-button" onClick={onClose}>{t('common.cancel')}</button><button className="good-button good-button--primary" disabled={saving} onClick={()=>void save()}>{saving?t('common.saving'):t('settings.saveSettings')}</button></>}>
   <div className="settings-form">
@@ -110,9 +109,6 @@ export function SettingsDialog({settings,monitors=[],onClose,onSave}:Props){
    </TabPanel>
    <TabPanel idPrefix="settings" tabId="data" active={tab==='data'}>
     <BackupPanel settings={draft} onChange={patch=>setDraft(current=>({...current,...patch}))}/>
-   </TabPanel>
-   <TabPanel idPrefix="settings" tabId="sync" active={tab==='sync'}>
-    <SyncPanel/>
    </TabPanel>
    {error?<div className="dialog-error" role="alert">{error}</div>:null}
   </div>

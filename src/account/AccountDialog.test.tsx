@@ -34,19 +34,6 @@ beforeEach(() => {
     }
     if (command === 'vault_status') return Promise.resolve(lockedVault);
     if (command === 'vault_list_documents') return Promise.resolve([]);
-    if (command === 'sync_get_status') {
-      return Promise.resolve({
-        configured: false,
-        enabled: false,
-        endpoint: null,
-        email: null,
-        phone: null,
-        signedIn: false,
-        lastSyncAt: null,
-        pendingChanges: 0,
-        deviceId: 'test'
-      });
-    }
     return Promise.reject(new Error(`unexpected command ${command}`));
   });
 });
@@ -84,7 +71,6 @@ describe('AccountDialog', () => {
       if (command === 'vault_status') {
         return Promise.resolve({ initialized: false, unlocked: false, documentCount: 0, totalBytes: 0 });
       }
-      if (command === 'sync_get_status') return Promise.resolve({ configured: false });
       return Promise.reject(new Error(`unexpected command ${command}`));
     });
     const user = userEvent.setup();

@@ -13,7 +13,7 @@ use std::path::Path;
 use tauri::State;
 use uuid::Uuid;
 
-pub const MEETING_STATUSES: &[&str] = &["planned", "held", "cancelled"];
+pub const MEETING_STATUSES: &[&str] = &["planned", "held", "held_late", "cancelled"];
 pub const ATTENDANCE_STATES: &[&str] = &["unknown", "present", "late", "absent", "excused"];
 pub const ITEM_KINDS: &[&str] = &["agenda", "followup"];
 /// A follow-up is an action that has to be chased until it is done, so it
@@ -73,6 +73,9 @@ pub struct MeetingItem {
     pub progress: i64,
     pub closed_at: Option<String>,
     pub position: i64,
+    /// The earlier meeting this agenda item was deferred from, if any.
+    #[serde(default)]
+    pub carried_from_meeting_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +131,8 @@ pub struct MeetingItemDraft {
     pub progress: i64,
     #[serde(default)]
     pub closed_at: Option<String>,
+    #[serde(default)]
+    pub carried_from_meeting_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -399,6 +404,12 @@ fn validate_item(item: &MeetingItemDraft) -> Result<MeetingItemDraft, CommandErr
         status: status.to_owned(),
         progress: if status == "done" { 100 } else { progress },
         closed_at,
+        carried_from_meeting_id: item
+            .carried_from_meeting_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned),
     })
 }
 
@@ -447,7 +458,8 @@ fn meeting_links(connection: &Connection, meeting: &mut Meeting) -> Result<(), C
         .map_err(CommandError::database)?;
     meeting.items = connection
         .prepare(
-            "SELECT id,kind,title,owner_contact_id,due_date,task_id,status,progress,closed_at,position
+            "SELECT id,kind,title,owner_contact_id,due_date,task_id,status,progress,closed_at,position,
+                    carried_from_meeting_id
              FROM meeting_items
              WHERE meeting_id=?1 ORDER BY kind,position,id",
         )
@@ -464,6 +476,7 @@ fn meeting_links(connection: &Connection, meeting: &mut Meeting) -> Result<(), C
                 progress: row.get(7)?,
                 closed_at: row.get(8)?,
                 position: row.get(9)?,
+                carried_from_meeting_id: row.get(10)?,
             })
         })
         .map_err(CommandError::database)?
@@ -542,8 +555,9 @@ fn write_children(
         connection
             .execute(
                 "INSERT INTO meeting_items(id,meeting_id,kind,title,owner_contact_id,due_date,task_id,
-                                           status,progress,closed_at,position,created_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                                           status,progress,closed_at,position,created_at,
+                                           carried_from_meeting_id)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
                 params![
                     id,
                     meeting_id,
@@ -556,7 +570,8 @@ fn write_children(
                     item.progress,
                     item.closed_at,
                     index as i64,
-                    now_utc()
+                    now_utc(),
+                    item.carried_from_meeting_id
                 ],
             )
             .map_err(CommandError::database)?;
@@ -687,6 +702,7 @@ pub fn save(
         items,
     };
     write_children(&transaction, &meeting_id, &normalized)?;
+    sync_item_events(&transaction, &meeting_id)?;
     sync_event(
         &transaction,
         &meeting_id,
@@ -1008,64 +1024,6 @@ pub fn repair_series_attendees(connection: &Connection) -> Result<(), CommandErr
     Ok(())
 }
 
-fn add_missing_template_items(
-    connection: &Connection,
-    series: &MeetingSeries,
-    today: &str,
-) -> Result<(), CommandError> {
-    let template = series_template_items(series);
-    if template.is_empty() {
-        return Ok(());
-    }
-    let ids: Vec<String> = connection
-        .prepare(
-            "SELECT id FROM meetings WHERE series_id=?1 AND status='planned'
-               AND substr(starts_at,1,10)>=?2 AND updated_at=created_at",
-        )
-        .map_err(CommandError::database)?
-        .query_map(params![series.id, today], |row| row.get(0))
-        .map_err(CommandError::database)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(CommandError::database)?;
-    for meeting_id in ids {
-        let existing: Vec<String> = connection
-            .prepare("SELECT title FROM meeting_items WHERE meeting_id=?1 AND kind='agenda'")
-            .map_err(CommandError::database)?
-            .query_map([&meeting_id], |row| row.get(0))
-            .map_err(CommandError::database)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(CommandError::database)?;
-        let mut position: i64 = connection
-            .query_row(
-                "SELECT COALESCE(MAX(position),-1)+1 FROM meeting_items WHERE meeting_id=?1",
-                [&meeting_id],
-                |row| row.get(0),
-            )
-            .map_err(CommandError::database)?;
-        for title in &template {
-            if existing.contains(title) {
-                continue;
-            }
-            connection
-                .execute(
-                    "INSERT INTO meeting_items(id,meeting_id,kind,title,owner_contact_id,due_date,
-                                              task_id,status,progress,closed_at,position,created_at)
-                     VALUES (?1,?2,'agenda',?3,NULL,NULL,NULL,'open',0,NULL,?4,?5)",
-                    params![
-                        Uuid::new_v4().hyphenated().to_string(),
-                        meeting_id,
-                        title,
-                        position,
-                        now_utc()
-                    ],
-                )
-                .map_err(CommandError::database)?;
-            position += 1;
-        }
-    }
-    Ok(())
-}
-
 /// Brings the attendee list of untouched future occurrences in line with the
 /// series. Generation skips dates that already exist, so without this a
 /// meeting created before a member was added to the series never learns about
@@ -1189,11 +1147,11 @@ fn sync_series(
                      end_at=(SELECT m.ends_at FROM meetings m WHERE m.id=events.meeting_id),
                      updated_at=?2
                  WHERE meeting_id IN (
-                     SELECT id FROM meetings WHERE series_id=?1 AND substr(starts_at,1,10)>=?3)",
+                     SELECT id FROM meetings WHERE series_id=?1 AND substr(starts_at,1,10)>=?3)
+                   AND id LIKE 'meeting:%'",
                 params![series.id, now_utc(), today],
             )
             .map_err(CommandError::database)?;
-        add_missing_template_items(connection, series, &today)?;
     }
     generate(connection, Some(&series.id), DEFAULT_WEEKS_AHEAD)
 }
@@ -1223,6 +1181,87 @@ pub fn delete_series(connection: &mut Connection, id: &str) -> Result<(), Comman
         return Err(CommandError::not_found("سری جلسه پیدا نشد."));
     }
     Ok(())
+}
+
+/// Turns a follow-up (مصوبه) into an agenda item for the next planned meeting
+/// of the same series, keeping its owner and marking where it came from.
+pub fn promote_to_next_agenda(connection: &Connection, item_id: &str) -> Result<String, CommandError> {
+    let row: Option<(String, String, String, Option<String>)> = connection
+        .query_row(
+            "SELECT meeting_id,kind,title,owner_contact_id FROM meeting_items WHERE id=?1",
+            [item_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()
+        .map_err(CommandError::database)?;
+    let Some((meeting_id, kind, title, owner)) = row else {
+        return Err(CommandError::not_found("مصوبه پیدا نشد."));
+    };
+    if kind != "followup" {
+        return Err(CommandError::validation(
+            "kind",
+            "فقط مصوبه را می‌توان به دستور کار جلسهٔ بعد فرستاد.",
+        ));
+    }
+    let (series_id, starts_at): (Option<String>, String) = connection
+        .query_row(
+            "SELECT series_id,starts_at FROM meetings WHERE id=?1",
+            [&meeting_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(CommandError::database)?;
+    let Some(series_id) = series_id else {
+        return Err(CommandError::validation(
+            "series",
+            "این جلسه به سری هفتگی وصل نیست.",
+        ));
+    };
+    let next: Option<String> = connection
+        .query_row(
+            "SELECT id FROM meetings WHERE series_id=?1 AND starts_at>?2 AND status='planned'
+             ORDER BY starts_at LIMIT 1",
+            params![series_id, starts_at],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(CommandError::database)?;
+    let Some(next_id) = next else {
+        return Err(CommandError::not_found("جلسهٔ بعدی برای این سری وجود ندارد."));
+    };
+    let exists: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM meeting_items WHERE meeting_id=?1 AND kind='agenda' AND title=?2)",
+            params![next_id, title],
+            |row| row.get(0),
+        )
+        .map_err(CommandError::database)?;
+    if !exists {
+        let position: i64 = connection
+            .query_row(
+                "SELECT COALESCE(MAX(position),-1)+1 FROM meeting_items WHERE meeting_id=?1",
+                [&next_id],
+                |row| row.get(0),
+            )
+            .map_err(CommandError::database)?;
+        connection
+            .execute(
+                "INSERT INTO meeting_items(id,meeting_id,kind,title,owner_contact_id,due_date,
+                                          task_id,status,progress,closed_at,position,created_at,
+                                          carried_from_meeting_id)
+                 VALUES (?1,?2,'agenda',?3,?4,NULL,NULL,'open',0,NULL,?5,?6,?7)",
+                params![
+                    Uuid::new_v4().hyphenated().to_string(),
+                    next_id,
+                    title,
+                    owner,
+                    position,
+                    now_utc(),
+                    meeting_id
+                ],
+            )
+            .map_err(CommandError::database)?;
+    }
+    Ok(next_id)
 }
 
 /// The dates a series falls on between `from` and `until`, inclusive.
@@ -1266,29 +1305,16 @@ fn series_dates(series: &MeetingSeries, from: NaiveDate, until: NaiveDate) -> Ve
     dates
 }
 
-/// The standing agenda of a series. Older rows only have free text in
-/// `agenda`; that text becomes the single standing item.
-fn series_template_items(series: &MeetingSeries) -> Vec<String> {
-    if !series.agenda_items.is_empty() {
-        return series.agenda_items.clone();
-    }
-    let legacy = series.agenda.trim();
-    if legacy.is_empty() {
-        Vec::new()
-    } else {
-        vec![legacy.to_owned()]
-    }
-}
-
-/// Agenda titles the previous meeting of this series pushed to the next one.
+/// Agenda items the previous meeting of this series pushed to the next one:
+/// title, owner and the meeting they came from.
 fn deferred_titles(
     connection: &Connection,
     series_id: &str,
     before: &str,
-) -> Result<Vec<String>, CommandError> {
+) -> Result<Vec<(String, Option<String>, String)>, CommandError> {
     let mut statement = connection
         .prepare(
-            "SELECT title FROM meeting_items
+            "SELECT title,owner_contact_id,meeting_id FROM meeting_items
              WHERE kind='agenda' AND status='deferred' AND meeting_id = (
                  SELECT id FROM meetings WHERE series_id=?1 AND starts_at<?2
                  ORDER BY starts_at DESC LIMIT 1
@@ -1296,7 +1322,9 @@ fn deferred_titles(
         )
         .map_err(CommandError::database)?;
     let rows = statement
-        .query_map(params![series_id, before], |row| row.get(0))
+        .query_map(params![series_id, before], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
         .map_err(CommandError::database)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(CommandError::database)?;
@@ -1328,14 +1356,17 @@ fn push_deferred_items(connection: &Connection, meeting_id: &str) -> Result<(), 
     let Some(next_id) = next else {
         return Ok(());
     };
-    let deferred: Vec<String> = connection
-        .prepare("SELECT title FROM meeting_items WHERE meeting_id=?1 AND kind='agenda' AND status='deferred'")
+    let deferred: Vec<(String, Option<String>)> = connection
+        .prepare(
+            "SELECT title,owner_contact_id FROM meeting_items
+             WHERE meeting_id=?1 AND kind='agenda' AND status='deferred'",
+        )
         .map_err(CommandError::database)?
-        .query_map([meeting_id], |row| row.get(0))
+        .query_map([meeting_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .map_err(CommandError::database)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(CommandError::database)?;
-    for title in deferred {
+    for (title, owner) in deferred {
         let exists: bool = connection
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM meeting_items WHERE meeting_id=?1 AND kind='agenda' AND title=?2)",
@@ -1356,14 +1387,17 @@ fn push_deferred_items(connection: &Connection, meeting_id: &str) -> Result<(), 
         connection
             .execute(
                 "INSERT INTO meeting_items(id,meeting_id,kind,title,owner_contact_id,due_date,
-                                          task_id,status,progress,closed_at,position,created_at)
-                 VALUES (?1,?2,'agenda',?3,NULL,NULL,NULL,'open',0,NULL,?4,?5)",
+                                          task_id,status,progress,closed_at,position,created_at,
+                                          carried_from_meeting_id)
+                 VALUES (?1,?2,'agenda',?3,?4,NULL,NULL,'open',0,NULL,?5,?6,?7)",
                 params![
                     Uuid::new_v4().hyphenated().to_string(),
                     next_id,
                     title,
+                    owner,
                     position,
-                    now_utc()
+                    now_utc(),
+                    meeting_id
                 ],
             )
             .map_err(CommandError::database)?;
@@ -1397,7 +1431,6 @@ fn generate_series(
     // attendee lists first; otherwise members added to the series after the
     // first generation never reach the calendar.
     reconcile_series_attendees(connection, series, &today.format("%Y-%m-%d").to_string())?;
-    let template = series_template_items(series);
     let mut created = 0;
     let now = now_utc();
     for date in series_dates(series, today, until) {
@@ -1449,25 +1482,29 @@ fn generate_series(
                 )
                 .map_err(CommandError::database)?;
         }
-        // Standing agenda first, then whatever the previous meeting deferred.
-        let mut agenda: Vec<String> = template.clone();
-        for title in deferred_titles(connection, &series.id, &starts_at)? {
-            if !agenda.contains(&title) {
-                agenda.push(title);
+        // Agenda belongs to each meeting: the only items carried in
+        // automatically are the ones the previous meeting deferred.
+        let mut agenda: Vec<(String, Option<String>, String)> = Vec::new();
+        for entry in deferred_titles(connection, &series.id, &starts_at)? {
+            if !agenda.iter().any(|existing| existing.0 == entry.0) {
+                agenda.push(entry);
             }
         }
-        for (position, title) in agenda.iter().enumerate() {
+        for (position, (title, owner, source_id)) in agenda.iter().enumerate() {
             connection
                 .execute(
                     "INSERT INTO meeting_items(id,meeting_id,kind,title,owner_contact_id,due_date,
-                                              task_id,status,progress,closed_at,position,created_at)
-                     VALUES (?1,?2,'agenda',?3,NULL,NULL,NULL,'open',0,NULL,?4,?5)",
+                                              task_id,status,progress,closed_at,position,created_at,
+                                              carried_from_meeting_id)
+                     VALUES (?1,?2,'agenda',?3,?4,NULL,NULL,'open',0,NULL,?5,?6,?7)",
                     params![
                         Uuid::new_v4().hyphenated().to_string(),
                         meeting_id,
                         title,
+                        owner,
                         position as i64,
-                        now
+                        now,
+                        source_id
                     ],
                 )
                 .map_err(CommandError::database)?;
@@ -1594,6 +1631,7 @@ fn action_label(state: &str) -> &'static str {
 fn meeting_color(status: &str) -> &'static str {
     match status {
         "held" => "#B8D935",
+        "held_late" => "#E0A23C",
         "cancelled" => "#9AA4B2",
         _ => "#4F55DA",
     }
@@ -1646,6 +1684,81 @@ fn remove_events(connection: &Connection, meeting_id: &str) -> Result<(), Comman
     connection
         .execute("DELETE FROM events WHERE meeting_id=?1", [meeting_id])
         .map_err(CommandError::database)?;
+    Ok(())
+}
+
+/// A follow-up with a due date is a commitment someone owns, so it belongs on
+/// the calendar as a read-only all-day chip. The chip keeps `meeting_id` so a
+/// click opens the meeting it came out of, and the owner's name is in the
+/// title so the day view says whose work it is.
+fn sync_item_events(connection: &Connection, meeting_id: &str) -> Result<(), CommandError> {
+    connection
+        .execute(
+            "DELETE FROM events WHERE meeting_id=?1 AND id LIKE 'meeting-item:%'",
+            [meeting_id],
+        )
+        .map_err(CommandError::database)?;
+    let rows: Vec<(String, String, Option<String>, Option<String>, String)> = connection
+        .prepare(
+            "SELECT id,title,owner_contact_id,due_date,status FROM meeting_items
+             WHERE meeting_id=?1 AND kind='followup'",
+        )
+        .map_err(CommandError::database)?
+        .query_map([meeting_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+        })
+        .map_err(CommandError::database)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(CommandError::database)?;
+    let now = now_utc();
+    for (id, title, owner_id, due_date, status) in rows {
+        let Some(due) = due_date else { continue };
+        if status == "done" || status == "cancelled" {
+            continue;
+        }
+        let owner_name: Option<String> = match owner_id.as_deref() {
+            Some(contact_id) => connection
+                .query_row("SELECT name FROM contacts WHERE id=?1", [contact_id], |row| row.get(0))
+                .optional()
+                .map_err(CommandError::database)?,
+            None => None,
+        };
+        let label = match owner_name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
+            Some(name) => format!("{title} — {name}"),
+            None => title,
+        };
+        let note = match owner_name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
+            Some(name) => format!("مصوبه برای {name}"),
+            None => String::new(),
+        };
+        connection
+            .execute(
+                "INSERT INTO events(id,title,start_at,end_at,start_tz,end_tz,start_utc,end_utc,
+                                    all_day,category,color,linked_task_id,note,reminders,
+                                    created_at,updated_at,rrule,recurrence_final_at,rdate,exdate,
+                                    meeting_id)
+                 VALUES (?1,?2,?3,?4,NULL,NULL,NULL,NULL,1,'',?5,NULL,?6,'[]',?7,?7,
+                         NULL,NULL,NULL,NULL,?8)
+                 ON CONFLICT(id) DO UPDATE SET
+                    title=excluded.title,
+                    start_at=excluded.start_at,
+                    end_at=excluded.end_at,
+                    note=excluded.note,
+                    updated_at=excluded.updated_at,
+                    meeting_id=excluded.meeting_id",
+                params![
+                    format!("meeting-item:{id}"),
+                    label,
+                    format!("{due}T00:00"),
+                    format!("{due}T23:59"),
+                    "#E08A3C",
+                    note,
+                    now,
+                    meeting_id
+                ],
+            )
+            .map_err(CommandError::database)?;
+    }
     Ok(())
 }
 
@@ -2040,7 +2153,8 @@ pub fn migrate(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> 
             due_date TEXT,
             task_id TEXT,
             position INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            carried_from_meeting_id TEXT
          );
          CREATE INDEX IF NOT EXISTS idx_meeting_items_meeting ON meeting_items(meeting_id, position);
          CREATE INDEX IF NOT EXISTS idx_meeting_items_task ON meeting_items(task_id);",
@@ -2128,6 +2242,15 @@ pub fn seed_meeting_plan(db: State<'_, AppDb>) -> Result<Vec<MeetingSeries>, Com
 }
 
 #[tauri::command]
+pub fn promote_meeting_item_to_next_agenda(
+    db: State<'_, AppDb>,
+    item_id: String,
+) -> Result<String, CommandError> {
+    let connection = db.0.lock().map_err(CommandError::database)?;
+    promote_to_next_agenda(&connection, &item_id)
+}
+
+#[tauri::command]
 pub fn export_meeting_actions(db: State<'_, AppDb>, path: String) -> Result<MeetingExport, CommandError> {
     let connection = db.0.lock().map_err(CommandError::database)?;
     export_actions(&connection, Path::new(&path))
@@ -2211,6 +2334,7 @@ mod tests {
                     status: "open".into(),
                     progress: 0,
                     closed_at: None,
+                    carried_from_meeting_id: None,
                 },
                 MeetingItemDraft {
                     id: None,
@@ -2222,6 +2346,7 @@ mod tests {
                     status: "in_progress".into(),
                     progress: 40,
                     closed_at: None,
+                    carried_from_meeting_id: None,
                 },
             ],
         }
@@ -2344,6 +2469,7 @@ mod tests {
                     status: item.status.clone(),
                     progress: item.progress,
                     closed_at: item.closed_at.clone(),
+                    carried_from_meeting_id: item.carried_from_meeting_id.clone(),
                 })
                 .collect(),
         }
@@ -2412,7 +2538,8 @@ mod tests {
         let saved = save(&mut connection, None, draft()).unwrap();
         let (title, meeting_id, reminders): (String, String, String) = connection
             .query_row(
-                "SELECT title,meeting_id,reminders FROM events WHERE meeting_id=?1",
+                "SELECT title,meeting_id,reminders FROM events
+                 WHERE meeting_id=?1 AND id NOT LIKE 'meeting-item:%'",
                 [&saved.id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
@@ -2447,6 +2574,7 @@ mod tests {
             status: "open".into(),
             progress: 20,
             closed_at: None,
+            carried_from_meeting_id: None,
         });
         save(&mut connection, Some(&first.id), next).unwrap();
         let suggestions = agenda_suggestions(&connection, None, Some(&second.id)).unwrap();
@@ -2558,7 +2686,7 @@ mod tests {
     }
 
     #[test]
-    fn standing_agenda_items_are_copied_into_each_occurrence() {
+    fn standing_agenda_is_not_copied_into_occurrences() {
         let mut connection = memory_db();
         let mut draft = series_draft();
         draft.until_date = Some(date_in(7));
@@ -2566,23 +2694,15 @@ mod tests {
         let series = save_series(&mut connection, None, draft).unwrap();
         generate(&mut connection, Some(&series.id), 8).unwrap();
         for meeting in series_meetings(&connection, &series.id) {
-            let titles: Vec<String> = meeting
-                .items
-                .iter()
-                .filter(|item| item.kind == "agenda")
-                .map(|item| item.title.clone())
-                .collect();
-            assert_eq!(titles, vec!["بررسی بودجه", "گزارش فروش"]);
-            assert!(meeting.items.iter().all(|item| item.status == "open"));
+            assert!(meeting.items.iter().all(|item| item.kind != "agenda"));
         }
     }
 
     #[test]
-    fn deferred_agenda_moves_to_the_next_occurrence() {
+    fn deferred_agenda_moves_to_the_next_occurrence_with_owner() {
         let mut connection = memory_db();
         let mut draft = series_draft();
         draft.until_date = Some(date_in(14));
-        draft.agenda_items = vec!["بررسی بودجه".into()];
         let series = save_series(&mut connection, None, draft).unwrap();
         generate(&mut connection, Some(&series.id), 8).unwrap();
         let meetings = series_meetings(&connection, &series.id);
@@ -2591,19 +2711,140 @@ mod tests {
         let second = meetings[1].clone();
 
         let mut next = draft_of(&first);
-        next.items[0].status = "deferred".into();
+        next.items.push(MeetingItemDraft {
+            id: None,
+            kind: "agenda".into(),
+            title: "بررسی بودجه".into(),
+            owner_contact_id: Some("c9".into()),
+            due_date: None,
+            task_id: None,
+            status: "deferred".into(),
+            progress: 0,
+            closed_at: None,
+            carried_from_meeting_id: None,
+        });
         save(&mut connection, Some(&first.id), next).unwrap();
 
         let updated = series_meetings(&connection, &series.id);
         let second = updated.iter().find(|meeting| meeting.id == second.id).unwrap();
-        let titles: Vec<String> = second
+        let carried: Vec<&MeetingItem> = second
             .items
             .iter()
             .filter(|item| item.kind == "agenda")
-            .map(|item| item.title.clone())
             .collect();
-        assert_eq!(titles, vec!["بررسی بودجه"]);
-        assert_eq!(second.items.len(), 1);
+        assert_eq!(carried.len(), 1);
+        assert_eq!(carried[0].title, "بررسی بودجه");
+        assert_eq!(carried[0].owner_contact_id.as_deref(), Some("c9"));
+        assert_eq!(carried[0].carried_from_meeting_id.as_deref(), Some(first.id.as_str()));
+    }
+
+    #[test]
+    fn saves_held_late_status_with_delay_reason() {
+        let mut connection = memory_db();
+        let mut late = draft();
+        late.status = "held_late".into();
+        late.reschedule_note = "جلسه با نیم‌ساعت تأخیر برگزار شد".into();
+        let saved = save(&mut connection, None, late).unwrap();
+        assert_eq!(saved.status, "held_late");
+        assert_eq!(saved.reschedule_note, "جلسه با نیم‌ساعت تأخیر برگزار شد");
+    }
+
+    #[test]
+    fn followup_with_due_date_creates_a_calendar_event() {
+        let mut connection = memory_db();
+        let mut meeting = draft();
+        meeting.items = vec![MeetingItemDraft {
+            id: None,
+            kind: "followup".into(),
+            title: "ارسال گزارش".into(),
+            owner_contact_id: Some("c1".into()),
+            due_date: Some("2026-11-25".into()),
+            task_id: None,
+            status: "open".into(),
+            progress: 0,
+            closed_at: None,
+            carried_from_meeting_id: None,
+        }];
+        let saved = save(&mut connection, None, meeting).unwrap();
+        let item_id = saved.items[0].id.clone();
+        let count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE id=?1",
+                [format!("meeting-item:{item_id}")],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+
+        let mut done = draft_of(&saved);
+        done.items[0].status = "done".into();
+        save(&mut connection, Some(&saved.id), done).unwrap();
+        let after: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE id=?1",
+                [format!("meeting-item:{item_id}")],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(after, 0);
+    }
+
+    #[test]
+    fn promotes_a_decision_to_the_next_meeting_agenda() {
+        let mut connection = memory_db();
+        let mut draft = series_draft();
+        draft.until_date = Some(date_in(14));
+        let series = save_series(&mut connection, None, draft).unwrap();
+        generate(&mut connection, Some(&series.id), 8).unwrap();
+        let meetings = series_meetings(&connection, &series.id);
+        let first = meetings[0].clone();
+        let second = meetings[1].clone();
+
+        let mut next = draft_of(&first);
+        next.items.push(MeetingItemDraft {
+            id: None,
+            kind: "followup".into(),
+            title: "تدوین دستورالعمل".into(),
+            owner_contact_id: Some("c7".into()),
+            due_date: None,
+            task_id: None,
+            status: "open".into(),
+            progress: 0,
+            closed_at: None,
+            carried_from_meeting_id: None,
+        });
+        let saved = save(&mut connection, Some(&first.id), next).unwrap();
+        let item_id = saved
+            .items
+            .iter()
+            .find(|item| item.kind == "followup")
+            .unwrap()
+            .id
+            .clone();
+
+        let target = promote_to_next_agenda(&connection, &item_id).unwrap();
+        assert_eq!(target, second.id);
+        let updated = series_meetings(&connection, &series.id);
+        let second = updated.iter().find(|meeting| meeting.id == second.id).unwrap();
+        let promoted = second
+            .items
+            .iter()
+            .find(|item| item.kind == "agenda" && item.title == "تدوین دستورالعمل")
+            .unwrap();
+        assert_eq!(promoted.owner_contact_id.as_deref(), Some("c7"));
+        assert_eq!(promoted.carried_from_meeting_id.as_deref(), Some(first.id.as_str()));
+        // Promoting twice must not duplicate the agenda entry.
+        promote_to_next_agenda(&connection, &item_id).unwrap();
+        let updated = series_meetings(&connection, &series.id);
+        let second = updated.iter().find(|meeting| meeting.id == second.id).unwrap();
+        assert_eq!(
+            second
+                .items
+                .iter()
+                .filter(|item| item.kind == "agenda" && item.title == "تدوین دستورالعمل")
+                .count(),
+            1
+        );
     }
 
     #[test]

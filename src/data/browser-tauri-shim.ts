@@ -2879,28 +2879,6 @@ export function installBrowserTauriBackend() {
       }
     },
 
-    // Online sync needs the native HTTP client and the local database.
-    sync_get_status: () => ({
-      configured: false,
-      enabled: false,
-      endpoint: null,
-      email: null,
-      phone: null,
-      signedIn: false,
-      lastSyncAt: null,
-      pendingChanges: 0,
-      deviceId: 'browser',
-      hasDefaults: false
-    }),
-    sync_apply_defaults: () => { throw new Error('Online sync requires the desktop application.'); },
-    sync_configure: () => { throw new Error('Online sync requires the desktop application.'); },
-    sync_sign_in: () => { throw new Error('Online sync requires the desktop application.'); },
-    sync_sign_up: () => { throw new Error('Online sync requires the desktop application.'); },
-    sync_resend_verification: () => { throw new Error('Online sync requires the desktop application.'); },
-    sync_sign_out: () => { throw new Error('Online sync requires the desktop application.'); },
-    sync_set_enabled: () => { throw new Error('Online sync requires the desktop application.'); },
-    sync_now: () => { throw new Error('Online sync requires the desktop application.'); },
-
     // The account screen and the encrypted vault need the native file system
     // and the real database, so the browser fallback only reports "not set up".
     profile_get: () => ({

@@ -227,6 +227,8 @@ export type NowlyRepository = {
   meetingAgendaSuggestions?(seriesId: string | null, meetingId: string | null): Promise<AgendaSuggestion[]>;
   meetingReport?(): Promise<MeetingReportRow[]>;
   exportMeetingReport?(path: string): Promise<MeetingExportSummary>;
+  /** Sends a follow-up (مصوبه) to the next planned meeting of its series. */
+  promoteMeetingItemToNextAgenda?(itemId: string): Promise<string>;
   // 电话簿模块：姓名 + 电话 + 分组 + 备注。搜索在界面层完成（联系人数量有上限，
   // 过滤是同步的），这里只负责存取。
   listContacts?(): Promise<Contact[]>;
@@ -323,8 +325,6 @@ export type NowlyRepository = {
   setTaskStatus?(id: string, status: TaskStatus): Promise<WorkspaceTask>;
   setTaskProject?(id: string, projectId: string | null): Promise<WorkspaceTask>;
   setTaskAssignee?(id: string, contactId: string | null): Promise<WorkspaceTask>;
-  // Hands a task to a teammate account inside a shared workspace.
-  setTaskDelegate?(id: string, assigneeUserId: string | null, delegatedBy: string | null): Promise<WorkspaceTask>;
   // The action history of one task, oldest first.
   listTaskEvents?(taskId: string): Promise<TaskEvent[]>;
   // Everything that left the board: done, suspended, cancelled and deleted.

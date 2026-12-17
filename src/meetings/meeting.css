@@ -97,13 +97,14 @@
 .meeting-items { display: flex; flex-direction: column; gap: 6px; }
 .meeting-item {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
 }
-.meeting-item > .good-input { flex: 2 1 200px; min-width: 0; }
-.meeting-item > .select-field { flex: 0 1 150px; }
-.meeting-item > .date-picker { flex: 0 1 140px; }
+.meeting-item > .good-input { flex: 1 1 120px; min-width: 80px; }
+.meeting-item > .select-field { flex: 0 0 140px; }
+.meeting-item > .date-picker { flex: 0 0 128px; }
+.meeting-item > .btn { flex: 0 0 auto; }
 .meeting-item__task {
   font-size: 0.76rem;
   font-weight: 600;
@@ -111,6 +112,21 @@
   padding: 3px 8px;
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+.meeting-item__carried {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--color-warning, #b7791f);
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-warning, #b7791f) 14%, transparent);
+  white-space: nowrap;
+}
+.meeting-item__attachments {
+  padding: 8px 10px;
+  border: 1px solid var(--color-border, rgba(0, 0, 0, 0.08));
+  border-radius: var(--radius-md, 8px);
+  background: var(--color-surface-muted, rgba(0, 0, 0, 0.02));
 }
 .meeting-items__add { align-self: flex-start; }
 
@@ -535,15 +551,9 @@
 .meeting-plan-card__agenda,
 .meeting-plan-card__until { font-size: 0.72rem; color: var(--text-secondary); }
 
-.meeting-item__progress {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 1 150px;
-  font-size: 0.74rem;
-  color: var(--text-secondary);
+@media (max-width: 720px) {
+  .meeting-item { flex-wrap: wrap; }
 }
-.meeting-item__progress input { flex: 1; min-width: 60px; }
 .good-dialog.meeting-series-dialog { width: min(860px, calc(100vw - 32px)); }
 .good-dialog.meeting-reschedule-dialog { width: min(560px, calc(100vw - 32px)); min-width: 0; max-width: 100%; }
 .meeting-reschedule__current {

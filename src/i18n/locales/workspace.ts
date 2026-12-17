@@ -187,7 +187,31 @@ const fa: Record<string, string> = {
   'meeting.seriesAgendaCount': '{count} بند دستور کار',
   'meeting.seriesAdd': 'افزودن به تقویم',
   'meeting.seriesAddHint': 'جلسات این سری تا تاریخ پایان ساخته می‌شوند؛ جلسات قبلی دست‌نخورده می‌مانند.',
-  'meeting.errorUntilDate': 'تاریخ پایان معتبر نیست.'
+  'meeting.errorUntilDate': 'تاریخ پایان معتبر نیست.',
+
+  // نمایش/ویرایش جلسه، تأخیر در برگزاری، مصوبه‌ها و پیوست‌ها
+  'meeting.status.heldLate': 'با تأخیر برگزار شد',
+  'meeting.viewMode': 'نمایش جلسه',
+  'meeting.edit': 'ویرایش',
+  'meeting.editMode': 'ویرایش جلسه',
+  'meeting.delayReason': 'دلیل تأخیر در برگزاری',
+  'meeting.delayReasonPlaceholder': 'چرا جلسه با تأخیر یا در زمان دیگری برگزار شد؟',
+  'meeting.carriedFrom': 'از جلسهٔ قبل',
+  'meeting.carriedFromTitle': 'موکول‌شده از «{title}»',
+  'meeting.attach': 'پیوست مصوبه',
+  'meeting.attachHint': 'ابتدا جلسه را ذخیره کنید تا بتوانید فایل پیوست کنید.',
+  'meeting.promoteToNextAgenda': 'دستور کار جلسهٔ بعد',
+  'meeting.promotedToNext': 'به دستور کار جلسهٔ بعد اضافه شد.',
+  'meeting.promoteFailed': 'افزودن به جلسهٔ بعد ممکن نشد.',
+  'meeting.ownerFilter': 'مسئول',
+  'meeting.allOwners': 'همه مسئولان',
+  'meeting.reportFilter.all': 'همه',
+  'meeting.reportFilter.held': 'برگزارشده',
+  'meeting.reportFilter.heldLate': 'با تأخیر',
+  'meeting.reportFilter.planned': 'برگزارنشده',
+  'meeting.reportFilter.cancelled': 'لغوشده',
+  'meeting.reportNoMatch': 'جلسه‌ای با این فیلتر نیست.',
+  'meeting.actionOwner': 'مسئول: {name}'
 };
 
 const en: Record<string, string> = {
@@ -373,7 +397,30 @@ const en: Record<string, string> = {
   'meeting.seriesAgendaCount': '{count} agenda items',
   'meeting.seriesAdd': 'Add to calendar',
   'meeting.seriesAddHint': 'Creates this series’ meetings up to its end date; earlier meetings stay untouched.',
-  'meeting.errorUntilDate': 'The end date is not valid.'
+  'meeting.errorUntilDate': 'The end date is not valid.',
+
+  'meeting.status.heldLate': 'Held late',
+  'meeting.viewMode': 'Meeting',
+  'meeting.edit': 'Edit',
+  'meeting.editMode': 'Edit meeting',
+  'meeting.delayReason': 'Reason for the delay',
+  'meeting.delayReasonPlaceholder': 'Why was the meeting held late or at another time?',
+  'meeting.carriedFrom': 'From the previous meeting',
+  'meeting.carriedFromTitle': 'Deferred from “{title}”',
+  'meeting.attach': 'Attach to decision',
+  'meeting.attachHint': 'Save the meeting first to attach files.',
+  'meeting.promoteToNextAgenda': 'Next meeting agenda',
+  'meeting.promotedToNext': 'Added to the next meeting’s agenda.',
+  'meeting.promoteFailed': 'Could not add it to the next meeting.',
+  'meeting.ownerFilter': 'Owner',
+  'meeting.allOwners': 'All owners',
+  'meeting.reportFilter.all': 'All',
+  'meeting.reportFilter.held': 'Held',
+  'meeting.reportFilter.heldLate': 'Held late',
+  'meeting.reportFilter.planned': 'Not held',
+  'meeting.reportFilter.cancelled': 'Cancelled',
+  'meeting.reportNoMatch': 'No meeting matches this filter.',
+  'meeting.actionOwner': 'Owner: {name}'
 };
 
 export const workspace: Record<Language, Record<string, string>> = {

@@ -1,5 +1,5 @@
-import { Download, Plus, Sparkles, Trash2, X } from '../components/icons';
-import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
+import { ArrowRightUp, Download, Paperclip, Plus, Sparkles, Trash2, X } from '../components/icons';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { save } from '@tauri-apps/plugin-dialog';
 import { Dialog } from '../components/Dialog';
 import { DatePicker } from '../components/DatePicker';
@@ -79,13 +79,16 @@ function hourLater(stamp: string): string {
 
 export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDialogProps) {
   const titleId = useId();
-  const { meetings, saveMeeting, deleteMeeting, exportMeeting, canExport, suggestAgenda } = useMeetings();
+  const { meetings, saveMeeting, deleteMeeting, exportMeeting, canExport, suggestAgenda, promoteToNextAgenda } = useMeetings();
   const { contacts } = useContacts();
   const { projects } = useProjects();
   const workspace = useTaskWorkspace();
   const meeting = meetingId ? meetings.data.find((row) => row.id === meetingId) ?? null : null;
   const [form, setForm] = useState<MeetingDraft>(() => (meeting ? draftOf(meeting) : emptyMeetingDraft()));
   const [initialized, setInitialized] = useState(!meetingId);
+  // An existing meeting opens as a read-only sheet; editing is an explicit step
+  // so a glance at the minutes can never rewrite them by accident.
+  const [editing, setEditing] = useState(!meetingId);
   const [busy, setBusy] = useState(false);
   const [errorNote, setErrorNote] = useState('');
   const [statusNote, setStatusNote] = useState('');
@@ -95,8 +98,11 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
   const [endOpen, setEndOpen] = useState(false);
   const [openItemDate, setOpenItemDate] = useState<string | null>(null);
   const [convertIndex, setConvertIndex] = useState<number | null>(null);
+  const [attachIndex, setAttachIndex] = useState<number | null>(null);
   const [suggestions, setSuggestions] = useState<AgendaSuggestion[]>([]);
   const titleRef = useRef<HTMLInputElement>(null);
+  const readOnly = !editing;
+  const locked = busy || readOnly;
 
   // What is still owed from earlier meetings of this series, offered as the
   // starting agenda. Re-read when the meeting (and so its series) resolves.
@@ -159,7 +165,8 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
           taskId: null,
           status: 'open',
           progress: 0,
-          closedAt: null
+          closedAt: null,
+          carriedFromMeetingId: null
         }
       ]
     }));
@@ -179,7 +186,8 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
           taskId: null,
           status: 'open',
           progress: 0,
-          closedAt: null
+          closedAt: null,
+          carriedFromMeetingId: null
         }
       ]
     }));
@@ -210,7 +218,8 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
               taskId: null,
               status: 'open',
               progress: 0,
-              closedAt: null
+              closedAt: null,
+              carriedFromMeetingId: null
             }
           ]
         });
@@ -291,6 +300,26 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
     }
   }
 
+  async function runPromote(itemId: string) {
+    setBusy(true);
+    setErrorNote('');
+    setStatusNote('');
+    try {
+      await promoteToNextAgenda(itemId);
+      setStatusNote(t('meeting.promotedToNext'));
+    } catch (reason) {
+      setErrorNote(message(reason) || t('meeting.promoteFailed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function carriedTitle(sourceId: string | null): string {
+    if (!sourceId) return '';
+    const source = meetings.data.find((row) => row.id === sourceId);
+    return source ? t('meeting.carriedFromTitle', { title: source.title }) : t('meeting.carriedFrom');
+  }
+
   const agendaItems = form.items.map((item, index) => ({ item, index })).filter(({ item }) => item.kind === 'agenda');
   const followups = form.items.map((item, index) => ({ item, index })).filter(({ item }) => item.kind === 'followup');
   const pendingSuggestions = suggestions.filter((suggestion) =>
@@ -301,23 +330,33 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
     return (
       <div className="meeting-items">
         {rows.map(({ item, index }) => (
-          <div key={`${kind}-${index}`} className="meeting-item">
+          <Fragment key={`${kind}-${index}`}>
+          <div className="meeting-item">
             <input
               className="good-input"
               value={item.title}
               placeholder={t(kind === 'agenda' ? 'meeting.itemPlaceholder' : 'meeting.followupPlaceholder')}
               aria-label={t('meeting.itemTitle')}
-              disabled={busy}
+              disabled={locked}
               onChange={(event) => updateItem(index, { title: event.target.value })}
             />
+            {kind === 'agenda' && item.carriedFromMeetingId ? (
+              <span
+                className="meeting-item__carried"
+                title={carriedTitle(item.carriedFromMeetingId)}
+              >
+                {t('meeting.carriedFrom')}
+              </span>
+            ) : null}
             <Select
               id={`meeting-item-owner-${index}`}
               label={t('meeting.owner')}
               hideLabel
               searchable
+              large
               options={[{ value: '', label: t('meeting.noOwner') }, ...contactOptions]}
               value={item.ownerContactId ?? ''}
-              disabled={busy}
+              disabled={locked}
               onChange={(value) => updateItem(index, { ownerContactId: value || null })}
             />
             <DatePicker
@@ -325,7 +364,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
               label={t('meeting.dueDate')}
               hideLabel
               value={item.dueDate ?? ''}
-              disabled={busy}
+              disabled={locked}
               open={openItemDate === `${kind}-${index}`}
               onOpenChange={(open) => setOpenItemDate(open ? `${kind}-${index}` : null)}
               onChange={(value) => updateItem(index, { dueDate: value || null })}
@@ -337,45 +376,30 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                 hideLabel
                 options={agendaOptions}
                 value={item.status}
-                disabled={busy}
+                disabled={locked}
                 onChange={(value) => updateItem(index, { status: value as AgendaStatus })}
               />
             ) : null}
             {kind === 'followup' ? (
-              <>
-                <Select
-                  id={`meeting-item-status-${index}`}
-                  label={t('meeting.actionStatus')}
-                  hideLabel
-                  options={actionOptions}
-                  value={item.status}
-                  disabled={busy}
-                  onChange={(value) => updateItem(index, {
-                    status: value as ActionStatus,
-                    progress: value === 'done' ? 100 : item.progress,
-                    closedAt: value === 'done' ? (item.closedAt ?? new Date().toISOString()) : null
-                  })}
-                />
-                <label className="meeting-item__progress" title={t('meeting.actionProgress')}>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={5}
-                    value={item.progress}
-                    disabled={busy || item.status === 'done'}
-                    aria-label={t('meeting.actionProgress')}
-                    onChange={(event) => updateItem(index, { progress: Number(event.target.value) })}
-                  />
-                  <span>{item.progress}٪</span>
-                </label>
-              </>
+              <Select
+                id={`meeting-item-status-${index}`}
+                label={t('meeting.actionStatus')}
+                hideLabel
+                options={actionOptions}
+                value={item.status}
+                disabled={locked}
+                onChange={(value) => updateItem(index, {
+                  status: value as ActionStatus,
+                  progress: value === 'done' ? 100 : item.progress,
+                  closedAt: value === 'done' ? (item.closedAt ?? new Date().toISOString()) : null
+                })}
+              />
             ) : null}
-            {kind === 'agenda' && item.status === 'decided' ? (
+            {kind === 'agenda' && item.status === 'decided' && !readOnly ? (
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={busy || !item.title.trim()}
+                disabled={locked || !item.title.trim()}
                 title={t('meeting.addDecisionHint')}
                 onClick={() => addDecision(index)}
               >
@@ -387,32 +411,70 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
               <span className="meeting-item__task" title={t('meeting.linkedTask')}>
                 {t('meeting.linkedTask')}
               </span>
-            ) : (
+            ) : readOnly ? null : (
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={busy || !item.title.trim()}
+                disabled={locked || !item.title.trim()}
                 onClick={() => setConvertIndex(index)}
               >
                 {t('meeting.toTask')}
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-icon"
-              aria-label={t('meeting.removeItem')}
-              title={t('common.delete')}
-              disabled={busy}
-              onClick={() => removeItem(index)}
-            >
-              <X aria-hidden="true" />
-            </button>
+            {kind === 'followup' ? (
+              <button
+                type="button"
+                className="btn btn-icon"
+                aria-label={t('meeting.attach')}
+                title={item.id ? t('meeting.attach') : t('meeting.attachHint')}
+                disabled={!item.id}
+                onClick={() => setAttachIndex(attachIndex === index ? null : index)}
+              >
+                <Paperclip aria-hidden="true" />
+              </button>
+            ) : null}
+            {kind === 'followup' && item.id && !readOnly ? (
+              <button
+                type="button"
+                className="btn btn-icon"
+                aria-label={t('meeting.promoteToNextAgenda')}
+                disabled={busy}
+                title={t('meeting.promoteToNextAgenda')}
+                onClick={() => void runPromote(item.id as string)}
+              >
+                <ArrowRightUp aria-hidden="true" />
+              </button>
+            ) : null}
+            {!readOnly ? (
+              <button
+                type="button"
+                className="btn btn-icon"
+                aria-label={t('meeting.removeItem')}
+                title={t('common.delete')}
+                disabled={locked}
+                onClick={() => removeItem(index)}
+              >
+                <X aria-hidden="true" />
+              </button>
+            ) : null}
           </div>
+          {kind === 'followup' && attachIndex === index ? (
+            item.id ? (
+              <div className="meeting-item__attachments">
+                <EntityAttachments entityType="meeting_item" entityId={item.id} readOnly={locked} />
+              </div>
+            ) : (
+              <p className="empty-copy meeting-item__attachments">{t('meeting.attachHint')}</p>
+            )
+          ) : null}
+          </Fragment>
         ))}
-        <button type="button" className="btn btn-sm meeting-items__add" disabled={busy} onClick={() => addItem(kind)}>
-          <Plus aria-hidden="true" />
-          {t(kind === 'agenda' ? 'meeting.addItem' : 'meeting.addFollowup')}
-        </button>
+        {readOnly ? null : (
+          <button type="button" className="btn btn-sm meeting-items__add" disabled={locked} onClick={() => addItem(kind)}>
+            <Plus aria-hidden="true" />
+            {t(kind === 'agenda' ? 'meeting.addItem' : 'meeting.addFollowup')}
+          </button>
+        )}
       </div>
     );
   }
@@ -423,7 +485,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
   return (
     <>
       <Dialog
-        title={meetingId ? t('meeting.editTitle') : t('meeting.createTitle')}
+        title={meetingId ? (editing ? t('meeting.editMode') : t('meeting.viewMode')) : t('meeting.createTitle')}
         ariaLabelledBy={titleId}
         initialFocusRef={titleRef}
         restoreFocusRef={restoreFocusRef}
@@ -437,7 +499,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                 className="good-icon-button"
                 aria-label={t('meeting.export')}
                 title={t('meeting.export')}
-                disabled={busy}
+                disabled={locked}
                 onClick={() => void runExport()}
               >
                 <Download aria-hidden="true" />
@@ -456,8 +518,8 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
         }
         footer={
           <div className="meeting-dialog__footer">
-            {meetingId ? (
-              <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
+            {meetingId && editing ? (
+              <button type="button" className="btn btn-sm btn-danger" disabled={locked} onClick={() => setConfirmDelete(true)}>
                 <Trash2 aria-hidden="true" />
                 {t('common.delete')}
               </button>
@@ -466,15 +528,45 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
               {statusNote ? <span role="status">{statusNote}</span> : null}
               {errorNote ? <span className="dialog-error" role="alert">{errorNote}</span> : null}
             </span>
-            <button type="button" className="btn" onClick={onClose}>{t('common.cancel')}</button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy || loading || missingMeeting}
-              onClick={() => void runSave().then((saved) => { if (saved) onClose(); })}
-            >
-              {busy ? t('common.saving') : t('common.save')}
-            </button>
+            {meetingId && readOnly ? (
+              <>
+                <button type="button" className="btn" onClick={onClose}>{t('common.close')}</button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={loading || missingMeeting}
+                  onClick={() => setEditing(true)}
+                >
+                  {t('meeting.edit')}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => {
+                    if (meetingId && meeting) {
+                      setForm(draftOf(meeting));
+                      setEditing(false);
+                    } else {
+                      onClose();
+                    }
+                  }}
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={locked || loading || missingMeeting}
+                  onClick={() => void runSave().then((saved) => { if (saved) onClose(); })}
+                >
+                  {busy ? t('common.saving') : t('common.save')}
+                </button>
+              </>
+            )}
           </div>
         }
       >
@@ -489,7 +581,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                   ref={titleRef}
                   className="good-input"
                   value={form.title}
-                  disabled={busy}
+                  disabled={locked}
                   onChange={(event) => update('title', event.target.value)}
                 />
               </label>
@@ -498,7 +590,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                 label={t('meeting.status')}
                 options={statusOptions}
                 value={form.status}
-                disabled={busy}
+                disabled={locked}
                 onChange={(value) => update('status', value as MeetingStatus)}
               />
               <Select
@@ -506,7 +598,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                 label={t('meeting.project')}
                 options={projectOptions}
                 value={form.projectId ?? ''}
-                disabled={busy}
+                disabled={locked}
                 onChange={(value) => update('projectId', value || null)}
               />
             </div>
@@ -515,7 +607,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                 id="meeting-date"
                 label={t('meeting.date')}
                 value={dateOf(form.startsAt)}
-                disabled={busy}
+                disabled={locked}
                 open={dateOpen}
                 onOpenChange={setDateOpen}
                 onChange={(value) => setForm((current) => ({
@@ -528,7 +620,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                 id="meeting-start"
                 label={t('meeting.start')}
                 value={timeOf(form.startsAt)}
-                disabled={busy}
+                disabled={locked}
                 open={startOpen}
                 onOpenChange={setStartOpen}
                 onChange={(value) => setForm((current) => ({
@@ -543,7 +635,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                 id="meeting-end"
                 label={t('meeting.end')}
                 value={timeOf(form.endsAt)}
-                disabled={busy}
+                disabled={locked}
                 open={endOpen}
                 onOpenChange={setEndOpen}
                 onChange={(value) => update('endsAt', withTime(form.endsAt, value))}
@@ -554,22 +646,24 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                   className="good-input"
                   value={form.location}
                   placeholder={t('meeting.locationPlaceholder')}
-                  disabled={busy}
+                  disabled={locked}
                   onChange={(event) => update('location', event.target.value)}
                 />
               </label>
             </div>
 
-            <label className="good-field">
-              <span>{t('meeting.rescheduleNote')}</span>
-              <input
-                className="good-input"
-                value={form.rescheduleNote}
-                placeholder={t('meeting.rescheduleNotePlaceholder')}
-                disabled={busy}
-                onChange={(event) => update('rescheduleNote', event.target.value)}
-              />
-            </label>
+            {form.status === 'held_late' ? (
+              <label className="good-field">
+                <span>{t('meeting.delayReason')}</span>
+                <input
+                  className="good-input"
+                  value={form.rescheduleNote}
+                  placeholder={t('meeting.delayReasonPlaceholder')}
+                  disabled={locked}
+                  onChange={(event) => update('rescheduleNote', event.target.value)}
+                />
+              </label>
+            ) : null}
 
             <section className="meeting-section">
               <h4>{t('meeting.secretary')}</h4>
@@ -580,7 +674,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                   searchable
                   options={[{ value: '', label: t('meeting.noSecretary') }, ...contactOptions]}
                   value={form.secretaryContactId ?? ''}
-                  disabled={busy}
+                  disabled={locked}
                   onChange={(value) => {
                     const contact = contacts.data.find((row) => row.id === value);
                     setForm((current) => ({
@@ -596,7 +690,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                   <input
                     className="good-input"
                     value={form.secretaryName}
-                    disabled={busy}
+                    disabled={locked}
                     onChange={(event) => update('secretaryName', event.target.value)}
                   />
                 </label>
@@ -605,7 +699,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                   <input
                     className="good-input"
                     value={form.secretaryRole}
-                    disabled={busy}
+                    disabled={locked}
                     onChange={(event) => update('secretaryRole', event.target.value)}
                   />
                 </label>
@@ -614,24 +708,12 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                   <input
                     className="good-input"
                     value={form.secretaryPhone}
-                    disabled={busy}
+                    disabled={locked}
                     onChange={(event) => update('secretaryPhone', event.target.value)}
                   />
                 </label>
               </div>
             </section>
-
-            <label className="good-field">
-              <span>{t('meeting.agenda')}</span>
-              <textarea
-                className="good-input meeting-form__text"
-                rows={3}
-                value={form.agenda}
-                placeholder={t('meeting.agendaPlaceholder')}
-                disabled={busy}
-                onChange={(event) => update('agenda', event.target.value)}
-              />
-            </label>
 
             <section className="meeting-section">
               <h4>{t('meeting.attendees')}</h4>
@@ -645,7 +727,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                         type="checkbox"
                         className="form-check-input"
                         checked={attendee.required}
-                        disabled={busy}
+                        disabled={locked}
                         onChange={(event) => updateAttendee(attendee.contactId, { required: event.target.checked })}
                       />
                       {t('meeting.required')}
@@ -656,7 +738,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                       hideLabel
                       options={attendanceOptions}
                       value={attendee.attendance}
-                      disabled={busy}
+                      disabled={locked}
                       onChange={(value) => updateAttendee(attendee.contactId, {
                         attendance: value as AttendanceState,
                         lateMinutes: value === 'late' ? attendee.lateMinutes || 5 : 0
@@ -670,7 +752,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                           min={0}
                           max={1440}
                           value={attendee.lateMinutes}
-                          disabled={busy}
+                          disabled={locked}
                           aria-label={t('meeting.lateMinutes')}
                           onChange={(event) => updateAttendee(attendee.contactId, {
                             lateMinutes: Math.max(0, Math.min(1440, Number(event.target.value) || 0))
@@ -684,7 +766,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                       className="btn btn-icon"
                       aria-label={t('meeting.removeAttendee')}
                       title={t('common.delete')}
-                      disabled={busy}
+                      disabled={locked}
                       onClick={() => removeAttendee(attendee.contactId)}
                     >
                       <X aria-hidden="true" />
@@ -700,7 +782,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                   searchable
                   options={[{ value: '', label: t('meeting.addAttendee') }, ...contactOptions]}
                   value=""
-                  disabled={busy || contacts.data.length === 0}
+                  disabled={locked || contacts.data.length === 0}
                   onChange={addAttendee}
                 />
                 {contacts.data.length === 0 ? <span className="empty-copy">{t('meeting.noContacts')}</span> : null}
@@ -736,7 +818,7 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                         <button
                           type="button"
                           className="btn btn-sm"
-                          disabled={busy}
+                          disabled={locked}
                           onClick={() => addSuggestion(suggestion)}
                         >
                           <Plus aria-hidden="true" />
@@ -762,14 +844,14 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                 rows={4}
                 value={form.minutes}
                 placeholder={t('meeting.minutesPlaceholder')}
-                disabled={busy}
+                disabled={locked}
                 onChange={(event) => update('minutes', event.target.value)}
               />
             </label>
             {meetingId ? (
               <>
-                <EntityAttachments entityType="meeting" entityId={meetingId} readOnly={busy} />
-                <EntityLinks entityType="meeting" entityId={meetingId} readOnly={busy} />
+                <EntityAttachments entityType="meeting" entityId={meetingId} readOnly={locked} />
+                <EntityLinks entityType="meeting" entityId={meetingId} readOnly={locked} />
               </>
             ) : null}
           </div>

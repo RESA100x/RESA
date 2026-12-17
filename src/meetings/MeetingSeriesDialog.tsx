@@ -1,4 +1,4 @@
-import { Plus, Trash2, X } from '../components/icons';
+import { Trash2, X } from '../components/icons';
 import { useEffect, useId, useMemo, useState, type RefObject } from 'react';
 import { Dialog } from '../components/Dialog';
 import { DatePicker } from '../components/DatePicker';
@@ -85,24 +85,6 @@ export function MeetingSeriesDialog({ seriesId, restoreFocusRef, onClose }: Meet
     setForm((current) => current.attendees.some((attendee) => attendee.contactId === contactId)
       ? current
       : { ...current, attendees: [...current.attendees, { contactId, required: true }] });
-  }
-
-  function addAgendaItem() {
-    setForm((current) => ({ ...current, agendaItems: [...current.agendaItems, ''] }));
-  }
-
-  function updateAgendaItem(index: number, value: string) {
-    setForm((current) => ({
-      ...current,
-      agendaItems: current.agendaItems.map((item, position) => (position === index ? value : item))
-    }));
-  }
-
-  function removeAgendaItem(index: number) {
-    setForm((current) => ({
-      ...current,
-      agendaItems: current.agendaItems.filter((_, position) => position !== index)
-    }));
   }
 
   async function runSave(): Promise<boolean> {
@@ -289,38 +271,6 @@ export function MeetingSeriesDialog({ seriesId, restoreFocusRef, onClose }: Meet
               {t('meeting.seriesActive')}
             </label>
           </div>
-
-          <section className="meeting-section">
-            <h4>{t('meeting.seriesAgenda')}</h4>
-            <p className="meeting-suggest__hint">{t('meeting.seriesAgendaHint')}</p>
-            <div className="meeting-items">
-              {form.agendaItems.map((item, index) => (
-                <div key={index} className="meeting-item">
-                  <input
-                    className="good-input"
-                    value={item}
-                    placeholder={t('meeting.itemPlaceholder')}
-                    aria-label={t('meeting.itemTitle')}
-                    disabled={busy}
-                    onChange={(event) => updateAgendaItem(index, event.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-icon"
-                    aria-label={t('meeting.removeItem')}
-                    disabled={busy}
-                    onClick={() => removeAgendaItem(index)}
-                  >
-                    <X aria-hidden="true" />
-                  </button>
-                </div>
-              ))}
-              <button type="button" className="btn btn-sm meeting-items__add" disabled={busy} onClick={addAgendaItem}>
-                <Plus aria-hidden="true" />
-                {t('meeting.addItem')}
-              </button>
-            </div>
-          </section>
 
           <section className="meeting-section">
             <h4>{t('meeting.secretary')}</h4>

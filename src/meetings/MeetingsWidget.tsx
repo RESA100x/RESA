@@ -21,6 +21,8 @@ import { formatIsoDisplay } from '../lib/calendar-system';
 import { MeetingDialog } from './MeetingDialog';
 import { MeetingRescheduleDialog } from './MeetingRescheduleDialog';
 import { MeetingSeriesDialog } from './MeetingSeriesDialog';
+import { useContacts } from '../phonebook/useContacts';
+import { Select } from '../components/Select';
 import {
   actionCounts,
   actionStatusLabel,
@@ -45,6 +47,7 @@ import './meeting.css';
 
 type Tab = 'meetings' | 'actions' | 'plan' | 'report';
 type ActionFilter = 'open' | 'overdue' | 'all';
+type ReportFilter = 'all' | 'held' | 'heldLate' | 'planned' | 'cancelled';
 
 /**
  * The meetings block follows the phone book and the archive: one cell, one
@@ -67,9 +70,12 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
     canManageSeries
   } = useMeetings();
   const now = useCurrentTime();
+  const { contacts } = useContacts();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('meetings');
   const [actionFilter, setActionFilter] = useState<ActionFilter>('open');
+  const [reportFilter, setReportFilter] = useState<ReportFilter>('all');
+  const [ownerFilter, setOwnerFilter] = useState('');
   const [editing, setEditing] = useState<{ id: string | null } | null>(null);
   const [editingSeries, setEditingSeries] = useState<{ id: string | null } | null>(null);
   const [rescheduling, setRescheduling] = useState<string | null>(null);
@@ -91,12 +97,26 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
   const past = rows.filter((meeting) => !isUpcoming(meeting, now));
   const actions = useMemo(() => collectActions(meetings.data, now), [meetings.data, now]);
   const counts = useMemo(() => actionCounts(meetings.data, now), [meetings.data, now]);
-  const totals = useMemo(() => reportTotals(report), [report]);
+  const filteredReport = useMemo(() => {
+    if (reportFilter === 'all') return report;
+    if (reportFilter === 'held') return report.filter((row) => row.status === 'held');
+    if (reportFilter === 'heldLate') return report.filter((row) => row.status === 'held_late');
+    if (reportFilter === 'planned') return report.filter((row) => row.status === 'planned');
+    return report.filter((row) => row.status === 'cancelled');
+  }, [report, reportFilter]);
+  const totals = useMemo(() => reportTotals(filteredReport), [filteredReport]);
+  const contactName = (id: string | null) =>
+    id ? contacts.data.find((contact) => contact.id === id)?.name ?? t('meeting.unknownContact') : '';
+  const ownerOptions = useMemo(
+    () => [{ value: '', label: t('meeting.allOwners') }, ...contacts.data.map((contact) => ({ value: contact.id, label: contact.name }))],
+    [contacts.data]
+  );
   const ready = meetings.status === 'ready';
   const failed = meetings.status === 'error';
   const next = upcoming[0] ?? null;
 
   const visibleActions = actions.filter((action) => {
+    if (ownerFilter && action.item.ownerContactId !== ownerFilter) return false;
     if (actionFilter === 'all') return true;
     if (actionFilter === 'overdue') return isActionOverdue(action.item, now);
     return action.item.status === 'open' || action.item.status === 'in_progress';
@@ -226,9 +246,12 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
         </span>
         <span className="meeting-action__meta">
           <span>{action.meeting.title}</span>
+          {action.item.ownerContactId ? (
+            <span>{t('meeting.actionOwner', { name: contactName(action.item.ownerContactId) })}</span>
+          ) : null}
           {action.item.dueDate ? (
             <span className={overdue ? 'meeting-action__due meeting-action__due--late' : 'meeting-action__due'}>
-              {t('meeting.actionDue', { date: action.item.dueDate })}
+              {t('meeting.actionDue', { date: formatIsoDisplay(action.item.dueDate) })}
             </span>
           ) : null}
           {overdue ? <span className="meeting-action__late">{t('meeting.actionOverdue')}</span> : null}
@@ -454,6 +477,16 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
                 </button>
               ))}
             </div>
+            <Select
+              id="meetings-owner-filter"
+              label={t('meeting.ownerFilter')}
+              hideLabel
+              searchable
+              large
+              options={ownerOptions}
+              value={ownerFilter}
+              onChange={setOwnerFilter}
+            />
             <button type="button" className="btn btn-sm" onClick={() => void runExport('actions')}>
               <Download aria-hidden="true" />
               {t('meeting.exportActions')}
@@ -526,11 +559,6 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
                           {t('meeting.secretaryShort', { name: entry.secretaryName || entry.secretaryRole })}
                         </span>
                       ) : null}
-                      {entry.agendaItems.length > 0 ? (
-                        <span className="meeting-plan-card__agenda">
-                          {t('meeting.seriesAgendaCount', { count: formatNumber(entry.agendaItems.length) })}
-                        </span>
-                      ) : null}
                       <span className="meeting-plan-card__cadence">{cadenceLabel(entry.cadence)}</span>
                       {entry.untilDate ? (
                         <span className="meeting-plan-card__until">
@@ -561,6 +589,19 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
       {tab === 'report' ? (
         <div className="meetings-report">
           <div className="meetings-actions__bar">
+            <div className="meetings-filters" role="group" aria-label={t('meeting.tabReport')}>
+              {(['all', 'held', 'heldLate', 'planned', 'cancelled'] as ReportFilter[]).map((filter) => (
+                <button
+                  key={filter}
+                  type="button"
+                  className="meetings-filter"
+                  data-active={reportFilter === filter}
+                  onClick={() => setReportFilter(filter)}
+                >
+                  {t(`meeting.reportFilter.${filter}`)}
+                </button>
+              ))}
+            </div>
             <p className="meetings-actions__summary">
               {t('meeting.reportSummary', {
                 meetings: formatNumber(totals.meetings),
@@ -575,8 +616,9 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
             </button>
           </div>
           {report.length === 0 ? <p className="empty-copy">{t('meeting.reportEmpty')}</p> : null}
+          {report.length > 0 && filteredReport.length === 0 ? <p className="empty-copy">{t('meeting.reportNoMatch')}</p> : null}
           <div className="meeting-report-list">
-            {report.map((row) => (
+            {filteredReport.map((row) => (
               <button
                 key={row.meetingId}
                 type="button"

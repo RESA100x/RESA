@@ -206,10 +206,7 @@ const MIGRATIONS: &[(i64, Migration)] = &[
     (54, crate::books::migrate),
     (55, crate::books::migrate_planning),
     (56, migration_56_per_monitor_layout),
-    (57, migration_57_sync),
-    (58, migration_58_sync_all_modules),
     (59, migration_59_profile_and_vault),
-    (60, migration_60_task_delegation),
     (61, migration_61_lessons_and_finance),
     (62, migration_62_finance_loans),
     (63, migration_63_lessons_upgrade),
@@ -219,6 +216,7 @@ const MIGRATIONS: &[(i64, Migration)] = &[
     (67, migration_67_meeting_events),
  (68, migration_68_meeting_reschedule),
  (69, migration_69_series_horizon_agenda),
+ (70, migration_70_meeting_item_carried_from),
 ];
 
 // Rebuilding `tasks` drops the old table; with foreign keys on, that would
@@ -867,22 +865,6 @@ fn migration_24_assistant_watch_scope(transaction: &Transaction<'_>) -> Result<(
     crate::assistant::store::install_triggers(transaction)
 }
 
-/// A second connection for background work such as online sync. It skips the
-/// migrations (the UI connection already ran them) and only sets the pragmas a
-/// writer needs. Background jobs must use this instead of the shared UI
-/// connection: a slow or unreachable server would otherwise hold the UI lock
-/// and freeze every save, delete and dialog in the app.
-pub fn open_side_connection(path: &Path) -> Result<Connection> {
-    let connection = Connection::open_with_flags(
-        path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
-            | rusqlite::OpenFlags::SQLITE_OPEN_URI
-            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 8000;")?;
-    Ok(connection)
-}
-
 pub fn open_database(path: PathBuf) -> Result<Connection> {
     // Before the first destructive unified-task migration runs, copy the
     // database to a versioned backup so a failed or unwanted upgrade can be
@@ -1179,160 +1161,6 @@ fn migration_56_per_monitor_layout(transaction: &Transaction<'_>) -> Result<()> 
     )
 }
 
-/// Local half of the optional online sync: a change log fed by triggers, the
-/// sync cursor/state, and a guard row that keeps remote writes from echoing
-/// back into the change log.
-///
-/// The triggers are attached to the tables the sync engine ships (tasks,
-/// events, notes). If one of those tables is ever rebuilt by a later
-/// migration, that migration must recreate the triggers.
-fn migration_57_sync(transaction: &Transaction<'_>) -> Result<()> {
-    transaction.execute_batch(
-        "CREATE TABLE IF NOT EXISTS sync_outbox (
-            entity TEXT NOT NULL,
-            record_id TEXT NOT NULL,
-            op TEXT NOT NULL CHECK(op IN ('upsert', 'delete')),
-            changed_at TEXT NOT NULL,
-            PRIMARY KEY (entity, record_id)
-         );
-         CREATE TABLE IF NOT EXISTS sync_state (
-            key TEXT PRIMARY KEY,
-            value TEXT NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS sync_credentials (
-            key TEXT PRIMARY KEY,
-            cipher BLOB NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS sync_guard (
-            id INTEGER PRIMARY KEY CHECK(id = 1),
-            reason TEXT NOT NULL
-         );
-
-         CREATE TRIGGER IF NOT EXISTS sync_tasks_insert AFTER INSERT ON tasks
-         WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-         BEGIN
-            INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-            VALUES ('tasks', NEW.id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-            ON CONFLICT(entity, record_id) DO UPDATE
-               SET op = 'upsert', changed_at = excluded.changed_at;
-         END;
-         CREATE TRIGGER IF NOT EXISTS sync_tasks_update AFTER UPDATE ON tasks
-         WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-         BEGIN
-            INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-            VALUES ('tasks', NEW.id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-            ON CONFLICT(entity, record_id) DO UPDATE
-               SET op = 'upsert', changed_at = excluded.changed_at;
-         END;
-         CREATE TRIGGER IF NOT EXISTS sync_tasks_delete AFTER DELETE ON tasks
-         WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-         BEGIN
-            INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-            VALUES ('tasks', OLD.id, 'delete', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-            ON CONFLICT(entity, record_id) DO UPDATE
-               SET op = 'delete', changed_at = excluded.changed_at;
-         END;
-
-         CREATE TRIGGER IF NOT EXISTS sync_events_insert AFTER INSERT ON events
-         WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-         BEGIN
-            INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-            VALUES ('events', NEW.id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-            ON CONFLICT(entity, record_id) DO UPDATE
-               SET op = 'upsert', changed_at = excluded.changed_at;
-         END;
-         CREATE TRIGGER IF NOT EXISTS sync_events_update AFTER UPDATE ON events
-         WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-         BEGIN
-            INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-            VALUES ('events', NEW.id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-            ON CONFLICT(entity, record_id) DO UPDATE
-               SET op = 'upsert', changed_at = excluded.changed_at;
-         END;
-         CREATE TRIGGER IF NOT EXISTS sync_events_delete AFTER DELETE ON events
-         WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-         BEGIN
-            INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-            VALUES ('events', OLD.id, 'delete', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-            ON CONFLICT(entity, record_id) DO UPDATE
-               SET op = 'delete', changed_at = excluded.changed_at;
-         END;
-
-         CREATE TRIGGER IF NOT EXISTS sync_notes_insert AFTER INSERT ON notes
-         WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-         BEGIN
-            INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-            VALUES ('notes', NEW.id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-            ON CONFLICT(entity, record_id) DO UPDATE
-               SET op = 'upsert', changed_at = excluded.changed_at;
-         END;
-         CREATE TRIGGER IF NOT EXISTS sync_notes_update AFTER UPDATE ON notes
-         WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-         BEGIN
-            INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-            VALUES ('notes', NEW.id, 'upsert', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-            ON CONFLICT(entity, record_id) DO UPDATE
-               SET op = 'upsert', changed_at = excluded.changed_at;
-         END;
-         CREATE TRIGGER IF NOT EXISTS sync_notes_delete AFTER DELETE ON notes
-         WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-         BEGIN
-            INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-            VALUES ('notes', OLD.id, 'delete', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-            ON CONFLICT(entity, record_id) DO UPDATE
-               SET op = 'delete', changed_at = excluded.changed_at;
-         END;
-
-         -- Rows that existed before this migration have no trigger history, so
-         -- queue them once: the first sync uploads the whole workspace.
-         INSERT OR IGNORE INTO sync_outbox(entity, record_id, op, changed_at)
-            SELECT 'tasks', id, 'upsert', updated_at FROM tasks;
-         INSERT OR IGNORE INTO sync_outbox(entity, record_id, op, changed_at)
-            SELECT 'events', id, 'upsert', updated_at FROM events;
-         INSERT OR IGNORE INTO sync_outbox(entity, record_id, op, changed_at)
-            SELECT 'notes', id, 'upsert', updated_at FROM notes;",
-    )
-}
-
-
-/// Every table the sync engine ships, with the SQL expression that yields a
-/// row's record id. Join tables have a composite key, so their id is the pair.
-const SYNCED_TABLES: &[(&str, &str)] = &[
-    ("contact_categories", "{row}.id"),
-    ("contacts", "{row}.id"),
-    ("projects", "{row}.id"),
-    ("task_lanes", "{row}.id"),
-    ("task_tags", "{row}.id"),
-    ("tasks", "{row}.id"),
-    ("task_steps", "{row}.id"),
-    ("task_events", "{row}.id"),
-    ("task_tag_links", "{row}.task_id || '|' || {row}.tag_id"),
-    ("events", "{row}.id"),
-    ("event_exceptions", "{row}.id"),
-    ("notes", "{row}.id"),
-    ("meetings", "{row}.id"),
-    ("meeting_attendees", "{row}.meeting_id || '|' || {row}.contact_id"),
-    ("meeting_items", "{row}.id"),
-    ("meeting_series", "{row}.id"),
-    ("books", "{row}.id"),
-    ("plants", "{row}.id"),
-    ("lessons", "{row}.id"),
-    ("finance_entries", "{row}.id"),
-    ("finance_payments", "{row}.id"),
-    ("focus_sessions", "{row}.id"),
-    ("custom_templates", "{row}.id"),
-    ("entity_links", "{row}.id"),
-    ("time_entries", "{row}.id"),
-];
-
-/// Migration 58: the sync engine used to ship tasks, events and notes only.
-/// Every other module now feeds the same outbox, so a workspace moves between
-/// devices whole.
-///
-/// A workspace can legitimately be missing a table — an older build numbered
-/// its migrations differently, or the module was never opened — so a table is
-/// only wired up when it exists. `requeue_all` and the engine apply the same
-/// rule at runtime.
 /// The user's own record plus the encrypted document vault.
 ///
 /// Vault file bytes never live in SQLite: the row keeps metadata and the file
@@ -1382,136 +1210,10 @@ fn migration_59_profile_and_vault(transaction: &Transaction<'_>) -> Result<()> {
     )
 }
 
-fn migration_58_sync_all_modules(transaction: &Transaction<'_>) -> Result<()> {
-    for &(name, id_expr) in SYNCED_TABLES {
-        if !table_exists(transaction, name)? {
-            continue;
-        }
-        for (op, row, kind) in [
-            ("INSERT", "NEW", "upsert"),
-            ("UPDATE", "NEW", "upsert"),
-            ("DELETE", "OLD", "delete"),
-        ] {
-            transaction.execute_batch(&format!(
-                "CREATE TRIGGER IF NOT EXISTS sync_{name}_{trigger} AFTER {op} ON {name}
-                 WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-                 BEGIN
-                    INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-                    VALUES ('{name}', {expr}, '{kind}', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-                    ON CONFLICT(entity, record_id) DO UPDATE
-                       SET op = '{kind}', changed_at = excluded.changed_at;
-                 END;",
-                trigger = op.to_lowercase(),
-                expr = id_expr.replace("{row}", row),
-            ))?;
-        }
-        // Rows that predate these triggers are queued once.
-        let clock = if column_exists(transaction, name, "updated_at")? {
-            "updated_at"
-        } else {
-            "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
-        };
-        transaction.execute_batch(&format!(
-            "INSERT OR IGNORE INTO sync_outbox(entity, record_id, op, changed_at)
-             SELECT '{name}', {expr}, 'upsert', {clock} FROM {name};",
-            expr = id_expr.replace("{row}.", ""),
-        ))?;
-    }
-    Ok(())
-}
-
-/// Handing a task to a teammate.
-///
-/// `assignee_contact_id` already points at a phone-book row, which is enough
-/// for a solo workspace. In a shared workspace the assignee has to be an
-/// account, so a task can land in someone's own inbox: `assignee_user_id` is
-/// that account, and `delegated_by`/`delegated_at` record who handed it over
-/// and when, so the delegator can follow up.
-///
-/// `task_events` joins the synced tables here so the timeline (who moved what,
-/// when) travels with the task instead of staying on one device.
-fn migration_60_task_delegation(transaction: &Transaction<'_>) -> Result<()> {
-    for (column, ddl) in [
-        ("assignee_user_id", "ALTER TABLE tasks ADD COLUMN assignee_user_id TEXT;"),
-        ("delegated_by", "ALTER TABLE tasks ADD COLUMN delegated_by TEXT;"),
-        ("delegated_at", "ALTER TABLE tasks ADD COLUMN delegated_at TEXT;"),
-    ] {
-        if !column_exists(transaction, "tasks", column)? {
-            transaction.execute_batch(ddl)?;
-        }
-    }
-    transaction.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_tasks_assignee_user ON tasks(assignee_user_id);",
-    )?;
-    // Re-run the generic wiring for tables added to SYNCED_TABLES after
-    // migration 58 already ran.
-    for &(name, id_expr) in SYNCED_TABLES {
-        if name != "task_events" || !table_exists(transaction, name)? {
-            continue;
-        }
-        for (op, row, kind) in [
-            ("INSERT", "NEW", "upsert"),
-            ("UPDATE", "NEW", "upsert"),
-            ("DELETE", "OLD", "delete"),
-        ] {
-            transaction.execute_batch(&format!(
-                "CREATE TRIGGER IF NOT EXISTS sync_{name}_{trigger} AFTER {op} ON {name}
-                 WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-                 BEGIN
-                    INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-                    VALUES ('{name}', {expr}, '{kind}', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-                    ON CONFLICT(entity, record_id) DO UPDATE
-                       SET op = '{kind}', changed_at = excluded.changed_at;
-                 END;",
-                trigger = op.to_lowercase(),
-                expr = id_expr.replace("{row}", row),
-            ))?;
-        }
-        transaction.execute_batch(&format!(
-            "INSERT OR IGNORE INTO sync_outbox(entity, record_id, op, changed_at)
-             SELECT '{name}', {expr}, 'upsert', at FROM {name};",
-            expr = id_expr.replace("{row}.", ""),
-        ))?;
-    }
-    Ok(())
-}
-
-/// Lessons learned and the money ledger. Both modules ship their own tables and
-/// both join the sync outbox here, because migration 58 (which wires every
-/// table generically) has already run on existing databases.
+/// Lessons learned and the money ledger. Both modules ship their own tables.
 fn migration_61_lessons_and_finance(transaction: &Transaction<'_>) -> Result<()> {
     crate::lessons::migrate(transaction)?;
     crate::finance::migrate(transaction)?;
-    for &(name, id_expr) in SYNCED_TABLES {
-        if !matches!(name, "lessons" | "finance_entries" | "finance_payments")
-            || !table_exists(transaction, name)?
-        {
-            continue;
-        }
-        for (op, row, kind) in [
-            ("INSERT", "NEW", "upsert"),
-            ("UPDATE", "NEW", "upsert"),
-            ("DELETE", "OLD", "delete"),
-        ] {
-            transaction.execute_batch(&format!(
-                "CREATE TRIGGER IF NOT EXISTS sync_{name}_{trigger} AFTER {op} ON {name}
-                 WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-                 BEGIN
-                    INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-                    VALUES ('{name}', {expr}, '{kind}', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-                    ON CONFLICT(entity, record_id) DO UPDATE
-                       SET op = '{kind}', changed_at = excluded.changed_at;
-                 END;",
-                trigger = op.to_lowercase(),
-                expr = id_expr.replace("{row}", row),
-            ))?;
-        }
-        transaction.execute_batch(&format!(
-            "INSERT OR IGNORE INTO sync_outbox(entity, record_id, op, changed_at)
-             SELECT '{name}', {expr}, 'upsert', updated_at FROM {name};",
-            expr = id_expr.replace("{row}.", ""),
-        ))?;
-    }
     Ok(())
 }
 
@@ -1578,32 +1280,6 @@ fn migration_65_workspace_links(transaction: &Transaction<'_>) -> Result<()> {
          CREATE INDEX IF NOT EXISTS time_entries_task ON time_entries(task_id);
          CREATE INDEX IF NOT EXISTS time_entries_project ON time_entries(project_id);",
     )?;
-    // Migration 58 wired every table it knew about generically; the two new
-    // data tables join the outbox here so a linked item and a recorded hour
-    // travel between devices with the rest of the workspace.
-    for &(name, id_expr) in SYNCED_TABLES {
-        if !matches!(name, "entity_links" | "time_entries") || !table_exists(transaction, name)? {
-            continue;
-        }
-        for (op, row, kind) in [
-            ("INSERT", "NEW", "upsert"),
-            ("UPDATE", "NEW", "upsert"),
-            ("DELETE", "OLD", "delete"),
-        ] {
-            transaction.execute_batch(&format!(
-                "CREATE TRIGGER IF NOT EXISTS sync_{name}_{trigger} AFTER {op} ON {name}
-                 WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-                 BEGIN
-                    INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-                    VALUES ('{name}', {expr}, '{kind}', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-                    ON CONFLICT(entity, record_id) DO UPDATE
-                       SET op = '{kind}', changed_at = excluded.changed_at;
-                 END;",
-                trigger = op.to_lowercase(),
-                expr = id_expr.replace("{row}", row),
-            ))?;
-        }
-    }
     Ok(())
 }
 
@@ -1653,31 +1329,6 @@ fn migration_66_meeting_series(transaction: &Transaction<'_>) -> Result<()> {
             ON meetings(series_id, occurrence_date) WHERE series_id IS NOT NULL;
          CREATE INDEX IF NOT EXISTS idx_meetings_series ON meetings(series_id);",
     )?;
-    // Migration 58 wired every table it knew about; meeting_series is new, so
-    // its outbox triggers are created here to keep the calendar in sync.
-    for &(name, id_expr) in SYNCED_TABLES {
-        if name != "meeting_series" || !table_exists(transaction, name)? {
-            continue;
-        }
-        for (op, row, kind) in [
-            ("INSERT", "NEW", "upsert"),
-            ("UPDATE", "NEW", "upsert"),
-            ("DELETE", "OLD", "delete"),
-        ] {
-            transaction.execute_batch(&format!(
-                "CREATE TRIGGER IF NOT EXISTS sync_{name}_{trigger} AFTER {op} ON {name}
-                 WHEN NOT EXISTS (SELECT 1 FROM sync_guard)
-                 BEGIN
-                    INSERT INTO sync_outbox(entity, record_id, op, changed_at)
-                    VALUES ('{name}', {expr}, '{kind}', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-                    ON CONFLICT(entity, record_id) DO UPDATE
-                       SET op = '{kind}', changed_at = excluded.changed_at;
-                 END;",
-                trigger = op.to_lowercase(),
-                expr = id_expr.replace("{row}", row),
-            ))?;
-        }
-    }
     Ok(())
 }
 
@@ -1728,6 +1379,17 @@ fn migration_69_series_horizon_agenda(transaction: &Transaction<'_>) -> Result<(
     if !column_exists(transaction, "meeting_series", "agenda_items")? {
         transaction.execute_batch(
             "ALTER TABLE meeting_series ADD COLUMN agenda_items TEXT NOT NULL DEFAULT '[]';",
+        )?;
+    }
+    Ok(())
+}
+
+/// A deferred agenda item is copied to the next meeting; remembering which
+/// meeting it came from lets the next one show «از جلسهٔ قبل».
+fn migration_70_meeting_item_carried_from(transaction: &Transaction<'_>) -> Result<()> {
+    if !column_exists(transaction, "meeting_items", "carried_from_meeting_id")? {
+        transaction.execute_batch(
+            "ALTER TABLE meeting_items ADD COLUMN carried_from_meeting_id TEXT;",
         )?;
     }
     Ok(())

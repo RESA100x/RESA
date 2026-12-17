@@ -6,7 +6,7 @@
 // repository can pass the reply straight through without a translation layer.
 
 /** Record types that can own an attachment. */
-export type AttachmentEntityKind = 'task' | 'project' | 'meeting';
+export type AttachmentEntityKind = 'task' | 'project' | 'meeting' | 'meeting_item';
 
 /** Record types a link may join. Contacts are a link target but never a source. */
 export type LinkEntityKind = AttachmentEntityKind | 'contact';

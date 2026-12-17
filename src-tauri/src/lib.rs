@@ -72,7 +72,6 @@ mod status_island;
 mod stickers;
 mod subscription_sync;
 mod subscriptions;
-mod sync;
 mod task_recurrence;
 mod task_workspace;
 mod timesheet;
@@ -486,42 +485,6 @@ fn run_desktop() {
 
             // Time alarms surface through Nowly Bar; the native audio worker
             // reads their persisted acknowledgement and snooze state.
-            // Optional online sync, same contract as the desktop: off unless the
-            // user signed in and switched it on in Settings.
-            let sync_handle = app.handle().clone();
-            let sync_database = database_path.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(20));
-                loop {
-                    let enabled = sync_handle
-                        .state::<AppDb>()
-                        .0
-                        .lock()
-                        .map(|connection| sync::is_enabled(&connection))
-                        .unwrap_or(false);
-                    if enabled {
-                        // The sync engine talks to the network. It must never run
-                        // on the UI's connection: a slow or unreachable server
-                        // would hold that lock and freeze every save and delete.
-                        let outcome = db::open_side_connection(&sync_database)
-                            .ok()
-                            .and_then(|mut connection| sync::run_engine(&mut connection).ok());
-                        if let Some(outcome) = outcome {
-                            if outcome.pulled > 0 {
-                                let _ = sync_handle.emit(
-                                    "nowly-records-changed",
-                                    serde_json::json!({
-                                        "kind": "all",
-                                        "entities": outcome.entities,
-                                    }),
-                                );
-                            }
-                        }
-                    }
-                    std::thread::sleep(std::time::Duration::from_secs(120));
-                }
-            });
-
             let alarm_handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(1));
@@ -545,42 +508,6 @@ fn run_desktop() {
 
             // 订阅刷新：启动即全刷一次，之后每 60 秒检查各源是否到期（按各自间隔）。
             // 网络拉取在数据库锁外执行（见 subscription_sync 阶段锁），不会拖垮其它操作。
-            // Optional online sync. Off unless the user turned it on in
-            // Settings → Online sync; the local database stays authoritative.
-            let sync_handle = app.handle().clone();
-            let sync_database = database_path.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(20));
-                loop {
-                    let enabled = sync_handle
-                        .state::<AppDb>()
-                        .0
-                        .lock()
-                        .map(|connection| sync::is_enabled(&connection))
-                        .unwrap_or(false);
-                    if enabled {
-                        // The sync engine talks to the network. It must never run
-                        // on the UI's connection: a slow or unreachable server
-                        // would hold that lock and freeze every save and delete.
-                        let outcome = db::open_side_connection(&sync_database)
-                            .ok()
-                            .and_then(|mut connection| sync::run_engine(&mut connection).ok());
-                        if let Some(outcome) = outcome {
-                            if outcome.pulled > 0 {
-                                let _ = sync_handle.emit(
-                                    "nowly-records-changed",
-                                    serde_json::json!({
-                                        "kind": "all",
-                                        "entities": outcome.entities,
-                                    }),
-                                );
-                            }
-                        }
-                    }
-                    std::thread::sleep(std::time::Duration::from_secs(120));
-                }
-            });
-
             let subscription_handle = app.handle().clone();
             std::thread::spawn(move || {
                 // 启动即刷一次全部源。
@@ -885,22 +812,6 @@ fn run_desktop() {
             backup::read_backup_manifest,
             backup::backups_folder,
             backup::open_backups_folder,
-            sync::sync_get_status,
-            sync::sync_configure,
-            sync::sync_apply_defaults,
-            sync::sync_sign_in,
-            sync::sync_sign_up,
-            sync::sync_resend_verification,
-            sync::sync_sign_out,
-            sync::sync_set_enabled,
-            sync::sync_now,
-            sync::sync_workspace_list,
-            sync::sync_workspace_create,
-            sync::sync_workspace_switch,
-            sync::sync_workspace_members,
-            sync::sync_workspace_invite,
-            sync::sync_workspace_accept,
-            sync::sync_set_display_name,
             vault::vault_status,
             vault::vault_setup,
             vault::vault_unlock,
@@ -945,15 +856,13 @@ fn run_desktop() {
     meetings::delete_meeting_series,
     meetings::generate_meeting_occurrences,
     meetings::seed_meeting_plan,
+    meetings::promote_meeting_item_to_next_agenda,
     meetings::export_meeting_actions,
     meetings::export_meeting_schedule,
     meetings::meeting_agenda_suggestions,
     meetings::meeting_report,
     meetings::export_meeting_report,
     task_workspace::list_task_events,
-    task_workspace::set_task_delegate,
-    task_workspace::list_tasks_assigned_to,
-    task_workspace::list_tasks_delegated_by,
     task_workspace::list_task_archive,
     task_workspace::export_task_archive,
     task_workspace::set_task_archive_reason,
@@ -1543,22 +1452,6 @@ fn run_mobile() {
             backup::read_backup_manifest,
             backup::backups_folder,
             backup::open_backups_folder,
-            sync::sync_get_status,
-            sync::sync_configure,
-            sync::sync_apply_defaults,
-            sync::sync_sign_in,
-            sync::sync_sign_up,
-            sync::sync_resend_verification,
-            sync::sync_sign_out,
-            sync::sync_set_enabled,
-            sync::sync_now,
-            sync::sync_workspace_list,
-            sync::sync_workspace_create,
-            sync::sync_workspace_switch,
-            sync::sync_workspace_members,
-            sync::sync_workspace_invite,
-            sync::sync_workspace_accept,
-            sync::sync_set_display_name,
             vault::vault_status,
             vault::vault_setup,
             vault::vault_unlock,
@@ -1603,15 +1496,13 @@ fn run_mobile() {
             meetings::delete_meeting_series,
             meetings::generate_meeting_occurrences,
             meetings::seed_meeting_plan,
+            meetings::promote_meeting_item_to_next_agenda,
             meetings::export_meeting_actions,
             meetings::export_meeting_schedule,
             meetings::meeting_agenda_suggestions,
             meetings::meeting_report,
             meetings::export_meeting_report,
             task_workspace::list_task_events,
-    task_workspace::set_task_delegate,
-    task_workspace::list_tasks_assigned_to,
-    task_workspace::list_tasks_delegated_by,
             task_workspace::list_task_archive,
             task_workspace::export_task_archive,
             task_workspace::set_task_archive_reason,

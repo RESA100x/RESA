@@ -27,9 +27,11 @@ type SelectProps = {
   hideLabel?: boolean;
   fitContent?: boolean;
   triggerIcon?: ReactNode;
+  /** Opens a roomier menu for long lists such as people or projects. */
+  large?: boolean;
 };
 
-export function Select({ id, name, label, options, value, onChange, placeholder, searchable = false, disabled = false, errorId, hideLabel = false, fitContent = false, triggerIcon }: SelectProps) {
+export function Select({ id, name, label, options, value, onChange, placeholder, searchable = false, disabled = false, errorId, hideLabel = false, fitContent = false, triggerIcon, large = false }: SelectProps) {
   const resolvedPlaceholder = placeholder ?? t('select.placeholder');
   const listboxId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -66,14 +68,14 @@ export function Select({ id, name, label, options, value, onChange, placeholder,
       const spaceAbove = rect.top - topBoundary - 8;
       const above = spaceBelow < 240 && spaceAbove > spaceBelow;
       setPlaceAbove(above);
-      setPopupMaxHeight(Math.max(96, Math.min(320, above ? spaceAbove : spaceBelow)));
+      setPopupMaxHeight(Math.max(96, Math.min(large ? 420 : 320, above ? spaceAbove : spaceBelow)));
       // Anchor the popup with viewport coordinates so it can escape the
       // modal body's overflow clipping via position: fixed. The popup is as
       // wide as its longest option (never narrower than the trigger), because a
       // narrow inline filter would otherwise clip every label.
       const natural = popupRef.current?.offsetWidth ?? 0;
       const floor = fitContent ? 0 : rect.width;
-      const width = Math.max(floor, Math.min(natural, window.innerWidth - 32));
+      const width = Math.max(floor, large ? 280 : 0, Math.min(natural, window.innerWidth - 32));
       const left = Math.max(16, Math.min(rect.left, window.innerWidth - width - 16));
       setPopupRect({ left, top: rect.bottom, bottom: rect.top, width });
     }
@@ -208,7 +210,13 @@ export function Select({ id, name, label, options, value, onChange, placeholder,
               onKeyDown={handleKeyDown}
             />
           ) : null}
-          <div className="select-listbox" id={listboxId} role="listbox" aria-labelledby={`${id}-label`}>
+          <div
+            className="select-listbox"
+            id={listboxId}
+            role="listbox"
+            aria-labelledby={`${id}-label`}
+            style={large ? { maxHeight: `${Math.max(120, popupMaxHeight - 76)}px` } : undefined}
+          >
             {filteredOptions.map((option, index) => (
               <button
                 id={`${listboxId}-${option.value || 'empty'}`}

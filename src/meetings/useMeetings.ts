@@ -201,6 +201,14 @@ export function useMeetings() {
     return write.call(repository, path);
   }, [repository]);
 
+  const promoteToNextAgenda = useCallback(async (itemId: string): Promise<string> => {
+    const write = repository.promoteMeetingItemToNextAgenda;
+    if (!write) throw missing('promoteMeetingItemToNextAgenda');
+    const nextId = await write.call(repository, itemId);
+    window.dispatchEvent(new Event(MEETINGS_CHANGED_EVENT));
+    return nextId;
+  }, [repository]);
+
   return {
     meetings,
     series,
@@ -219,6 +227,7 @@ export function useMeetings() {
     exportSchedule,
     suggestAgenda,
     exportReport,
+    promoteToNextAgenda,
     canExport: Boolean(repository.exportMeeting),
     canManageSeries: Boolean(repository.saveMeetingSeries)
   };
