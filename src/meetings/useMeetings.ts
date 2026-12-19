@@ -154,6 +154,12 @@ export function useMeetings() {
     return write.call(repository, path, ids);
   }, [repository]);
 
+  const exportMinutesBlank = useCallback(async (path: string): Promise<MeetingExportSummary> => {
+    const write = repository.exportMeetingMinutesBlank;
+    if (!write) throw missing('exportMeetingMinutesBlank');
+    return write.call(repository, path);
+  }, [repository]);
+
   const importMinutes = useCallback(async (path: string, commit: boolean): Promise<MeetingImportSummary> => {
     const write = repository.importMeetingMinutes;
     if (!write) throw missing('importMeetingMinutes');
@@ -251,6 +257,7 @@ export function useMeetings() {
     exportMeeting,
     exportTemplate,
     exportMinutesForm,
+    exportMinutesBlank,
     importMinutes,
     saveSeries,
     deleteSeries,
@@ -266,6 +273,7 @@ export function useMeetings() {
     canTransfer: Boolean(
       (repository.exportMeetingMinutesForm || repository.exportMeetingTemplate) && repository.importMeetingMinutes
     ),
+    canBlankForm: Boolean(repository.exportMeetingMinutesBlank),
     canReportHtml: Boolean(repository.exportMeetingReportHtml),
     canManageSeries: Boolean(repository.saveMeetingSeries)
   };

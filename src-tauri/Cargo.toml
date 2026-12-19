@@ -1,6 +1,6 @@
 [package]
 name = "nowly"
-version = "0.2.46"
+version = "0.2.47"
 description = "Desktop wallpaper calendar"
 authors = ["RESA"]
 edition = "2021"

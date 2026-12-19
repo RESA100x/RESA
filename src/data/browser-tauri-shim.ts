@@ -2053,6 +2053,9 @@ export function installBrowserTauriBackend() {
     export_meeting_minutes_form: () => {
       throw { code: 'system_error', message: 'File transfer is only available in the desktop app.' };
     },
+    export_meeting_minutes_blank: () => {
+      throw { code: 'system_error', message: 'File transfer is only available in the desktop app.' };
+    },
     import_meeting_minutes: () => {
       throw { code: 'system_error', message: 'File transfer is only available in the desktop app.' };
     },

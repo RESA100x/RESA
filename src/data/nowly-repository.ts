@@ -221,6 +221,8 @@ export type NowlyRepository = {
   exportMeetingTemplate?(path: string, ids: string[]): Promise<MeetingExportSummary>;
   /** Writes the offline HTML form the secretary fills in; empty ids = all meetings. */
   exportMeetingMinutesForm?(path: string, ids: string[]): Promise<MeetingExportSummary>;
+  /** Writes the blank, reusable offline HTML "minutes maker". */
+  exportMeetingMinutesBlank?(path: string): Promise<MeetingExportSummary>;
   /** Reads the filled workbook; `commit = false` only reports what would change. */
   importMeetingMinutes?(path: string, commit: boolean): Promise<MeetingImportSummary>;
   // Recurring series (the weekly unit calendar) and the action report.

@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { save } from '@tauri-apps/plugin-dialog';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { RepositoryProvider } from '../data/RepositoryContext';
@@ -9,6 +10,8 @@ import { TaskWorkspaceProvider } from '../tasks/TaskWorkspaceContext';
 import { emptyContactProfile, type Contact } from '../phonebook/contact-model';
 import { MeetingsWidget } from './MeetingsWidget';
 import type { Meeting } from './meeting-model';
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(), save: vi.fn() }));
 
 function meeting(overrides: Partial<Meeting> = {}): Meeting {
   return {
@@ -205,12 +208,18 @@ describe('MeetingsWidget', () => {
     const user = userEvent.setup();
     const repo = repository([meeting({ id: 'm1', title: 'جلسهٔ مالی' })]);
     (repo as unknown as { exportMeetingMinutesForm: unknown }).exportMeetingMinutesForm = vi.fn(async (path: string) => ({ path, bytes: 1 }));
+    const exportBlank = vi.fn(async (path: string) => ({ path, bytes: 1 }));
+    (repo as unknown as { exportMeetingMinutesBlank: unknown }).exportMeetingMinutesBlank = exportBlank;
     (repo as unknown as { importMeetingMinutes: unknown }).importMeetingMinutes = vi.fn(async () => ({}));
     (repo as unknown as { exportMeetingReportHtml: unknown }).exportMeetingReportHtml = vi.fn(async (path: string) => ({ path, bytes: 1 }));
     (repo as unknown as { meetingReport: () => Promise<unknown> }).meetingReport = vi.fn(async () => []);
     renderWidget(repo);
     await user.click(await screen.findByTestId('meetings-tile'));
-    expect(await screen.findByRole('button', { name: /Minutes template/ })).toBeInTheDocument();
+    const maker = await screen.findByRole('button', { name: /Minutes template/ });
+    expect(maker).toBeInTheDocument();
+    vi.mocked(save).mockResolvedValueOnce('/tmp/minutes-maker.html');
+    await user.click(maker);
+    await waitFor(() => expect(exportBlank).toHaveBeenCalledWith('/tmp/minutes-maker.html'));
     await user.click(screen.getAllByRole('tab')[3]);
     expect(await screen.findByRole('button', { name: /Weekly report \(HTML\)/ })).toBeInTheDocument();
   });

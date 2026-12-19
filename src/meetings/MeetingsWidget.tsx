@@ -69,12 +69,13 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
     exportActions,
     exportSchedule,
     exportReport,
-    exportMinutesForm,
+    exportMinutesBlank,
     exportReportHtml,
     importMinutes,
     deleteMeetings,
     generateOccurrences,
     canTransfer,
+    canBlankForm,
     canReportHtml,
     canManageSeries
   } = useMeetings();
@@ -306,16 +307,16 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
       : t('meeting.exportFailed');
   }
 
-  async function runTemplate(ids: string[]) {
+  async function runBlankForm() {
     setNote('');
     const path = await save({
-      defaultPath: ids.length === 1 ? 'meeting-minutes-form.html' : 'meeting-minutes-forms.html',
+      defaultPath: 'meeting-minutes-maker.html',
       filters: [{ name: t('meeting.templateFilter'), extensions: ['html'] }]
     }).catch(() => null);
     if (!path) return;
     setTransferBusy('template');
     try {
-      const summary = await exportMinutesForm(ids, path);
+      const summary = await exportMinutesBlank(path);
       setNote(t('meeting.templateExported', { path: summary.path }));
     } catch (reason) {
       setNote(errorText(reason));
@@ -346,7 +347,7 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
     setNote('');
     const picked = await openDialog({
       multiple: false,
-      filters: [{ name: t('meeting.importFilter'), extensions: ['json', 'xlsx', 'csv'] }]
+      filters: [{ name: t('meeting.importFilter'), extensions: ['html', 'htm', 'json', 'xlsx', 'csv'] }]
     }).catch(() => null);
     if (typeof picked !== 'string') return;
     setTransferBusy('import');
@@ -367,6 +368,7 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
       const summary = await importMinutes(pendingImport.path, true);
       setNote(t('meeting.imported', {
         meetings: formatNumber(summary.updatedMeetings),
+        newMeetings: formatNumber(summary.createdMeetings),
         created: formatNumber(summary.createdItems),
         updated: formatNumber(summary.updatedItems)
       }));
@@ -529,28 +531,32 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
 
       {tab === 'meetings' ? (
         <div className="meetings-list">
-          {canTransfer ? (
+          {canBlankForm || canTransfer ? (
             <div className="meetings-actions__bar">
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={transferBusy !== null}
-                title={t('meeting.templateHint')}
-                onClick={() => void runTemplate(selecting && selected.size > 0 ? [...selected] : [])}
-              >
-                <Download aria-hidden="true" />
-                {t('meeting.templateExport')}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={transferBusy !== null}
-                title={t('meeting.importHint')}
-                onClick={() => void chooseImport()}
-              >
-                <FolderOpen aria-hidden="true" />
-                {t('meeting.minutesImport')}
-              </button>
+              {canBlankForm ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={transferBusy !== null}
+                  title={t('meeting.templateHint')}
+                  onClick={() => void runBlankForm()}
+                >
+                  <Download aria-hidden="true" />
+                  {t('meeting.templateExport')}
+                </button>
+              ) : null}
+              {canTransfer ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={transferBusy !== null}
+                  title={t('meeting.importHint')}
+                  onClick={() => void chooseImport()}
+                >
+                  <FolderOpen aria-hidden="true" />
+                  {t('meeting.minutesImport')}
+                </button>
+              ) : null}
             </div>
           ) : null}
           {meetings.status === 'loading' && rows.length === 0 ? <p className="empty-copy">{t('meeting.loading')}</p> : null}
@@ -870,6 +876,7 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
             <div className="meeting-import-preview">
               <p>
                 {t('meeting.importPreviewBody', {
+                  newMeetings: formatNumber(pendingImport.summary.createdMeetings),
                   meetings: formatNumber(pendingImport.summary.updatedMeetings),
                   created: formatNumber(pendingImport.summary.createdItems),
                   updated: formatNumber(pendingImport.summary.updatedItems),

@@ -187,6 +187,7 @@ export const tauriNowlyRepository: NowlyRepository = {
   exportMeeting: (id, path) => invoke('export_meeting', { id, path }),
   exportMeetingTemplate: (path, ids) => invoke('export_meeting_template', { path, ids }),
   exportMeetingMinutesForm: (path, ids) => invoke('export_meeting_minutes_form', { path, ids }),
+  exportMeetingMinutesBlank: (path) => invoke('export_meeting_minutes_blank', { path }),
   importMeetingMinutes: (path, commit) =>
     commit
       ? moduleWrite('meetings-changed', invoke('import_meeting_minutes', { path, commit }))

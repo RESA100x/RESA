@@ -119,6 +119,7 @@ export type MeetingImportSummary = {
   readMeetings: number;
   readItems: number;
   updatedMeetings: number;
+  createdMeetings: number;
   createdItems: number;
   updatedItems: number;
   skipped: number;
