@@ -38,6 +38,7 @@ mod plants;
 mod profile;
 mod projects;
 mod meetings;
+mod meeting_transfer;
 #[cfg(not(target_os = "android"))]
 mod quick_panel;
 #[cfg(not(target_os = "android"))]
@@ -862,6 +863,8 @@ fn run_desktop() {
     meetings::meeting_agenda_suggestions,
     meetings::meeting_report,
     meetings::export_meeting_report,
+    meeting_transfer::export_meeting_template,
+    meeting_transfer::import_meeting_minutes,
     task_workspace::list_task_events,
     task_workspace::list_task_archive,
     task_workspace::export_task_archive,
@@ -1502,6 +1505,8 @@ fn run_mobile() {
             meetings::meeting_agenda_suggestions,
             meetings::meeting_report,
             meetings::export_meeting_report,
+            meeting_transfer::export_meeting_template,
+            meeting_transfer::import_meeting_minutes,
             task_workspace::list_task_events,
             task_workspace::list_task_archive,
             task_workspace::export_task_archive,

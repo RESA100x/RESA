@@ -5,6 +5,7 @@ import {
   CalendarRange,
   Clock3,
   Download,
+  FolderOpen,
   ListCheck,
   Plus,
   Repeat,
@@ -12,7 +13,7 @@ import {
   X
 } from '../components/icons';
 import { useMemo, useRef, useState } from 'react';
-import { save } from '@tauri-apps/plugin-dialog';
+import { open as openDialog, save } from '@tauri-apps/plugin-dialog';
 import { Dialog } from '../components/Dialog';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { formatNumber, t } from '../i18n';
@@ -40,7 +41,8 @@ import {
   sortMeetings,
   weekdayLabel,
   type ActionStatus,
-  type MeetingAction
+  type MeetingAction,
+  type MeetingImportSummary
 } from './meeting-model';
 import { useMeetings } from './useMeetings';
 import './meeting.css';
@@ -65,8 +67,11 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
     exportActions,
     exportSchedule,
     exportReport,
+    exportTemplate,
+    importMinutes,
     deleteMeetings,
     generateOccurrences,
+    canTransfer,
     canManageSeries
   } = useMeetings();
   const now = useCurrentTime();
@@ -83,6 +88,8 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmBulk, setConfirmBulk] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [transferBusy, setTransferBusy] = useState<'template' | 'import' | null>(null);
+  const [pendingImport, setPendingImport] = useState<{ path: string; summary: MeetingImportSummary } | null>(null);
   const [note, setNote] = useState('');
   const tileRef = useRef<HTMLButtonElement>(null);
 
@@ -285,6 +292,67 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
     }
   }
 
+  function errorText(reason: unknown) {
+    return typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string'
+      ? reason.message
+      : t('meeting.exportFailed');
+  }
+
+  async function runTemplate(ids: string[]) {
+    setNote('');
+    const path = await save({
+      defaultPath: ids.length === 1 ? 'meeting-minutes-template.xlsx' : 'meeting-minutes-templates.xlsx',
+      filters: [{ name: t('meeting.templateFilter'), extensions: ['xlsx'] }]
+    }).catch(() => null);
+    if (!path) return;
+    setTransferBusy('template');
+    try {
+      const summary = await exportTemplate(ids, path);
+      setNote(t('meeting.templateExported', { path: summary.path }));
+    } catch (reason) {
+      setNote(errorText(reason));
+    } finally {
+      setTransferBusy(null);
+    }
+  }
+
+  async function chooseImport() {
+    setNote('');
+    const picked = await openDialog({
+      multiple: false,
+      filters: [{ name: t('meeting.importFilter'), extensions: ['xlsx', 'csv'] }]
+    }).catch(() => null);
+    if (typeof picked !== 'string') return;
+    setTransferBusy('import');
+    try {
+      const summary = await importMinutes(picked, false);
+      setPendingImport({ path: picked, summary });
+    } catch (reason) {
+      setNote(errorText(reason));
+    } finally {
+      setTransferBusy(null);
+    }
+  }
+
+  async function runImport() {
+    if (!pendingImport) return;
+    setTransferBusy('import');
+    try {
+      const summary = await importMinutes(pendingImport.path, true);
+      setNote(t('meeting.imported', {
+        meetings: formatNumber(summary.updatedMeetings),
+        created: formatNumber(summary.createdItems),
+        updated: formatNumber(summary.updatedItems)
+      }));
+      setPendingImport(null);
+    } catch (reason) {
+      setNote(errorText(reason));
+      setPendingImport(null);
+    } finally {
+      setTransferBusy(null);
+    }
+  }
+
   async function runSeed() {
     try {
       await seedPlan();
@@ -435,6 +503,30 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
 
       {tab === 'meetings' ? (
         <div className="meetings-list">
+          {canTransfer ? (
+            <div className="meetings-actions__bar">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={transferBusy !== null}
+                title={t('meeting.templateHint')}
+                onClick={() => void runTemplate(selecting && selected.size > 0 ? [...selected] : [])}
+              >
+                <Download aria-hidden="true" />
+                {t('meeting.templateExport')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={transferBusy !== null}
+                title={t('meeting.importHint')}
+                onClick={() => void chooseImport()}
+              >
+                <FolderOpen aria-hidden="true" />
+                {t('meeting.minutesImport')}
+              </button>
+            </div>
+          ) : null}
           {meetings.status === 'loading' && rows.length === 0 ? <p className="empty-copy">{t('meeting.loading')}</p> : null}
           {ready && rows.length === 0 ? <p className="empty-copy">{t('meeting.noMeetings')}</p> : null}
           {soon.length > 0 ? (
@@ -712,6 +804,38 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
           busy={bulkBusy}
           onConfirm={() => void runBulkDelete()}
           onCancel={() => setConfirmBulk(false)}
+        />
+      ) : null}
+      {pendingImport ? (
+        <ConfirmDialog
+          title={t('meeting.importPreviewTitle')}
+          description={
+            <div className="meeting-import-preview">
+              <p>
+                {t('meeting.importPreviewBody', {
+                  meetings: formatNumber(pendingImport.summary.updatedMeetings),
+                  created: formatNumber(pendingImport.summary.createdItems),
+                  updated: formatNumber(pendingImport.summary.updatedItems),
+                  skipped: formatNumber(pendingImport.summary.skipped)
+                })}
+              </p>
+              {pendingImport.summary.warnings.length > 0 ? (
+                <div className="meeting-import-preview__warnings">
+                  <strong>{t('meeting.importWarnings')}</strong>
+                  <ul>
+                    {pendingImport.summary.warnings.slice(0, 8).map((warning, index) => (
+                      <li key={index}>{warning}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+          }
+          confirmLabel={t('meeting.importConfirm')}
+          busyLabel={t('meeting.importing')}
+          busy={transferBusy === 'import'}
+          onConfirm={() => void runImport()}
+          onCancel={() => setPendingImport(null)}
         />
       ) : null}
     </>

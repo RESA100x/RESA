@@ -185,6 +185,11 @@ export const tauriNowlyRepository: NowlyRepository = {
   deleteMeeting: (id) => moduleWrite('meetings-changed', invoke('delete_meeting', { id })),
   deleteMeetings: (ids) => moduleWrite('meetings-changed', invoke('delete_meetings', { ids })),
   exportMeeting: (id, path) => invoke('export_meeting', { id, path }),
+  exportMeetingTemplate: (path, ids) => invoke('export_meeting_template', { path, ids }),
+  importMeetingMinutes: (path, commit) =>
+    commit
+      ? moduleWrite('meetings-changed', invoke('import_meeting_minutes', { path, commit }))
+      : invoke('import_meeting_minutes', { path, commit }),
   listMeetingSeries: () => invoke('list_meeting_series'),
   saveMeetingSeries: (id, draft) => moduleWrite('meetings-changed', invoke('save_meeting_series', { id, draft })),
   deleteMeetingSeries: (id) => moduleWrite('meetings-changed', invoke('delete_meeting_series', { id })),

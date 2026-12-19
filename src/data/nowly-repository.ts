@@ -37,6 +37,7 @@ import type {
   Meeting,
   MeetingDraft,
   MeetingExportSummary,
+  MeetingImportSummary,
   MeetingReportRow,
   MeetingSeries,
   MeetingSeriesDraft
@@ -216,6 +217,10 @@ export type NowlyRepository = {
   /** Multi-select delete; returns how many rows were removed. */
   deleteMeetings?(ids: string[]): Promise<number>;
   exportMeeting?(id: string, path: string): Promise<MeetingExportSummary>;
+  /** Writes the Excel template the secretary fills in; empty ids = all meetings. */
+  exportMeetingTemplate?(path: string, ids: string[]): Promise<MeetingExportSummary>;
+  /** Reads the filled workbook; `commit = false` only reports what would change. */
+  importMeetingMinutes?(path: string, commit: boolean): Promise<MeetingImportSummary>;
   // Recurring series (the weekly unit calendar) and the action report.
   listMeetingSeries?(): Promise<MeetingSeries[]>;
   saveMeetingSeries?(id: string | null, draft: MeetingSeriesDraft): Promise<MeetingSeries>;

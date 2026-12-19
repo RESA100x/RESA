@@ -704,3 +704,24 @@
   font-size: 0.7rem;
   color: var(--text-secondary);
 }
+
+.meetings-list > .meetings-actions__bar {
+  margin-bottom: var(--space-3);
+}
+.meeting-import-preview p {
+  margin: 0 0 var(--space-2);
+}
+.meeting-import-preview__warnings {
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-subtle);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+.meeting-import-preview__warnings ul {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: 1.1rem;
+  display: grid;
+  gap: 2px;
+}

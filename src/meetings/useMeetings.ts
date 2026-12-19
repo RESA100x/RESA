@@ -6,6 +6,7 @@ import type {
   Meeting,
   MeetingDraft,
   MeetingExportSummary,
+  MeetingImportSummary,
   MeetingReportRow,
   MeetingSeries,
   MeetingSeriesDraft
@@ -141,6 +142,23 @@ export function useMeetings() {
     return write.call(repository, id, path);
   }, [repository]);
 
+  const exportTemplate = useCallback(async (ids: string[], path: string): Promise<MeetingExportSummary> => {
+    const write = repository.exportMeetingTemplate;
+    if (!write) throw missing('exportMeetingTemplate');
+    return write.call(repository, path, ids);
+  }, [repository]);
+
+  const importMinutes = useCallback(async (path: string, commit: boolean): Promise<MeetingImportSummary> => {
+    const write = repository.importMeetingMinutes;
+    if (!write) throw missing('importMeetingMinutes');
+    const summary = await write.call(repository, path, commit);
+    if (commit) {
+      await reload();
+      window.dispatchEvent(new Event(MEETINGS_CHANGED_EVENT));
+    }
+    return summary;
+  }, [reload, repository]);
+
   const saveSeries = useCallback(async (id: string | null, draft: MeetingSeriesDraft): Promise<MeetingSeries> => {
     const write = repository.saveMeetingSeries;
     if (!write) throw missing('saveMeetingSeries');
@@ -219,6 +237,8 @@ export function useMeetings() {
     deleteMeeting,
     deleteMeetings,
     exportMeeting,
+    exportTemplate,
+    importMinutes,
     saveSeries,
     deleteSeries,
     generateOccurrences,
@@ -229,6 +249,7 @@ export function useMeetings() {
     exportReport,
     promoteToNextAgenda,
     canExport: Boolean(repository.exportMeeting),
+    canTransfer: Boolean(repository.exportMeetingTemplate && repository.importMeetingMinutes),
     canManageSeries: Boolean(repository.saveMeetingSeries)
   };
 }

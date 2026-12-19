@@ -1,6 +1,6 @@
 [package]
 name = "nowly"
-version = "0.2.44"
+version = "0.2.45"
 description = "Desktop wallpaper calendar"
 authors = ["RESA"]
 edition = "2021"
@@ -42,6 +42,11 @@ tauri-plugin-dialog = "2"
 # compressed, so a plain deflate zip keeps the archive small without pulling in
 # another compression stack.
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# Meeting minutes template: the office fills it in Excel (.xlsx) and imports it
+# back; CSV is accepted as a fallback for older Excel habits.
+calamine = { version = "0.40", features = ["chrono"] }
+rust_xlsxwriter = "0.106"
+encoding_rs = "0.8"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 # The capture overlays fetch their frozen frame over a custom URI scheme, and
 # `convertFileSrc` percent-encodes the whole path. Decoding it the same way

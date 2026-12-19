@@ -115,6 +115,16 @@ export type MeetingDraft = {
 
 export type MeetingExportSummary = { path: string; bytes: number };
 
+export type MeetingImportSummary = {
+  readMeetings: number;
+  readItems: number;
+  updatedMeetings: number;
+  createdItems: number;
+  updatedItems: number;
+  skipped: number;
+  warnings: string[];
+};
+
 export type MeetingSeriesAttendee = { contactId: string; required: boolean };
 
 export type MeetingSeries = {

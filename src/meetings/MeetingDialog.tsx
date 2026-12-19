@@ -1,4 +1,4 @@
-import { ArrowRightUp, Download, Paperclip, Plus, Sparkles, Trash2, X } from '../components/icons';
+import { ArrowRightUp, Download, FileText, Paperclip, Plus, Sparkles, Trash2, X } from '../components/icons';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { save } from '@tauri-apps/plugin-dialog';
 import { Dialog } from '../components/Dialog';
@@ -79,7 +79,7 @@ function hourLater(stamp: string): string {
 
 export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDialogProps) {
   const titleId = useId();
-  const { meetings, saveMeeting, deleteMeeting, exportMeeting, canExport, suggestAgenda, promoteToNextAgenda } = useMeetings();
+  const { meetings, saveMeeting, deleteMeeting, exportMeeting, exportTemplate, canExport, canTransfer, suggestAgenda, promoteToNextAgenda } = useMeetings();
   const { contacts } = useContacts();
   const { projects } = useProjects();
   const workspace = useTaskWorkspace();
@@ -282,6 +282,21 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
     try {
       const summary = await exportMeeting(meetingId, path);
       setStatusNote(t('meeting.exported', { path: summary.path }));
+    } catch (reason) {
+      setErrorNote(message(reason));
+    }
+  }
+
+  async function runTemplate() {
+    if (!meetingId) return;
+    const path = await save({
+      defaultPath: `${form.title.trim() || 'meeting'}-template.xlsx`,
+      filters: [{ name: t('meeting.templateFilter'), extensions: ['xlsx'] }]
+    }).catch(() => null);
+    if (!path) return;
+    try {
+      const summary = await exportTemplate([meetingId], path);
+      setStatusNote(t('meeting.templateExported', { path: summary.path }));
     } catch (reason) {
       setErrorNote(message(reason));
     }
@@ -503,6 +518,18 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
                 onClick={() => void runExport()}
               >
                 <Download aria-hidden="true" />
+              </button>
+            ) : null}
+            {canTransfer && meetingId ? (
+              <button
+                type="button"
+                className="good-icon-button"
+                aria-label={t('meeting.templateExport')}
+                title={t('meeting.templateExport')}
+                disabled={locked}
+                onClick={() => void runTemplate()}
+              >
+                <FileText aria-hidden="true" />
               </button>
             ) : null}
             <button
