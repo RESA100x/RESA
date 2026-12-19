@@ -79,7 +79,7 @@ function hourLater(stamp: string): string {
 
 export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDialogProps) {
   const titleId = useId();
-  const { meetings, saveMeeting, deleteMeeting, exportMeeting, exportTemplate, canExport, canTransfer, suggestAgenda, promoteToNextAgenda } = useMeetings();
+  const { meetings, saveMeeting, deleteMeeting, exportMeeting, exportMinutesForm, canExport, canTransfer, suggestAgenda, promoteToNextAgenda } = useMeetings();
   const { contacts } = useContacts();
   const { projects } = useProjects();
   const workspace = useTaskWorkspace();
@@ -290,12 +290,12 @@ export function MeetingDialog({ meetingId, restoreFocusRef, onClose }: MeetingDi
   async function runTemplate() {
     if (!meetingId) return;
     const path = await save({
-      defaultPath: `${form.title.trim() || 'meeting'}-template.xlsx`,
-      filters: [{ name: t('meeting.templateFilter'), extensions: ['xlsx'] }]
+      defaultPath: `${form.title.trim() || 'meeting'}-minutes.html`,
+      filters: [{ name: t('meeting.templateFilter'), extensions: ['html'] }]
     }).catch(() => null);
     if (!path) return;
     try {
-      const summary = await exportTemplate([meetingId], path);
+      const summary = await exportMinutesForm([meetingId], path);
       setStatusNote(t('meeting.templateExported', { path: summary.path }));
     } catch (reason) {
       setErrorNote(message(reason));

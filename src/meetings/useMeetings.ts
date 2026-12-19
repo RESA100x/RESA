@@ -148,6 +148,12 @@ export function useMeetings() {
     return write.call(repository, path, ids);
   }, [repository]);
 
+  const exportMinutesForm = useCallback(async (ids: string[], path: string): Promise<MeetingExportSummary> => {
+    const write = repository.exportMeetingMinutesForm;
+    if (!write) throw missing('exportMeetingMinutesForm');
+    return write.call(repository, path, ids);
+  }, [repository]);
+
   const importMinutes = useCallback(async (path: string, commit: boolean): Promise<MeetingImportSummary> => {
     const write = repository.importMeetingMinutes;
     if (!write) throw missing('importMeetingMinutes');
@@ -219,6 +225,12 @@ export function useMeetings() {
     return write.call(repository, path);
   }, [repository]);
 
+  const exportReportHtml = useCallback(async (path: string, from: string, to: string): Promise<MeetingExportSummary> => {
+    const write = repository.exportMeetingReportHtml;
+    if (!write) throw missing('exportMeetingReportHtml');
+    return write.call(repository, path, from, to);
+  }, [repository]);
+
   const promoteToNextAgenda = useCallback(async (itemId: string): Promise<string> => {
     const write = repository.promoteMeetingItemToNextAgenda;
     if (!write) throw missing('promoteMeetingItemToNextAgenda');
@@ -238,6 +250,7 @@ export function useMeetings() {
     deleteMeetings,
     exportMeeting,
     exportTemplate,
+    exportMinutesForm,
     importMinutes,
     saveSeries,
     deleteSeries,
@@ -247,9 +260,13 @@ export function useMeetings() {
     exportSchedule,
     suggestAgenda,
     exportReport,
+    exportReportHtml,
     promoteToNextAgenda,
     canExport: Boolean(repository.exportMeeting),
-    canTransfer: Boolean(repository.exportMeetingTemplate && repository.importMeetingMinutes),
+    canTransfer: Boolean(
+      (repository.exportMeetingMinutesForm || repository.exportMeetingTemplate) && repository.importMeetingMinutes
+    ),
+    canReportHtml: Boolean(repository.exportMeetingReportHtml),
     canManageSeries: Boolean(repository.saveMeetingSeries)
   };
 }

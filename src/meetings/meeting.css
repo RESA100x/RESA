@@ -454,6 +454,12 @@
   font-size: 0.76rem;
   color: var(--text-secondary);
 }
+.meetings-report-range {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
 .meeting-action-list { display: flex; flex-direction: column; gap: 6px; }
 .meeting-action {
   display: flex;

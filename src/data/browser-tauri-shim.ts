@@ -2044,7 +2044,13 @@ export function installBrowserTauriBackend() {
         });
     },
     export_meeting_report: (a) => ({ path: String(a.path ?? ''), bytes: store.meetings.length }),
+    export_meeting_report_html: () => {
+      throw { code: 'system_error', message: 'File transfer is only available in the desktop app.' };
+    },
     export_meeting_template: () => {
+      throw { code: 'system_error', message: 'File transfer is only available in the desktop app.' };
+    },
+    export_meeting_minutes_form: () => {
       throw { code: 'system_error', message: 'File transfer is only available in the desktop app.' };
     },
     import_meeting_minutes: () => {

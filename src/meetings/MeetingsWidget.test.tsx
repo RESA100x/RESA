@@ -200,4 +200,18 @@ describe('MeetingsWidget', () => {
       expect(saveMeeting).toHaveBeenCalledWith('m1', expect.objectContaining({ rescheduleNote: 'تعطیلی' }))
     );
   });
+
+  it('offers the HTML minutes form and the weekly HTML report', async () => {
+    const user = userEvent.setup();
+    const repo = repository([meeting({ id: 'm1', title: 'جلسهٔ مالی' })]);
+    (repo as unknown as { exportMeetingMinutesForm: unknown }).exportMeetingMinutesForm = vi.fn(async (path: string) => ({ path, bytes: 1 }));
+    (repo as unknown as { importMeetingMinutes: unknown }).importMeetingMinutes = vi.fn(async () => ({}));
+    (repo as unknown as { exportMeetingReportHtml: unknown }).exportMeetingReportHtml = vi.fn(async (path: string) => ({ path, bytes: 1 }));
+    (repo as unknown as { meetingReport: () => Promise<unknown> }).meetingReport = vi.fn(async () => []);
+    renderWidget(repo);
+    await user.click(await screen.findByTestId('meetings-tile'));
+    expect(await screen.findByRole('button', { name: /Minutes template/ })).toBeInTheDocument();
+    await user.click(screen.getAllByRole('tab')[3]);
+    expect(await screen.findByRole('button', { name: /Weekly report \(HTML\)/ })).toBeInTheDocument();
+  });
 });

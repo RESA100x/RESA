@@ -219,6 +219,8 @@ export type NowlyRepository = {
   exportMeeting?(id: string, path: string): Promise<MeetingExportSummary>;
   /** Writes the Excel template the secretary fills in; empty ids = all meetings. */
   exportMeetingTemplate?(path: string, ids: string[]): Promise<MeetingExportSummary>;
+  /** Writes the offline HTML form the secretary fills in; empty ids = all meetings. */
+  exportMeetingMinutesForm?(path: string, ids: string[]): Promise<MeetingExportSummary>;
   /** Reads the filled workbook; `commit = false` only reports what would change. */
   importMeetingMinutes?(path: string, commit: boolean): Promise<MeetingImportSummary>;
   // Recurring series (the weekly unit calendar) and the action report.
@@ -232,6 +234,8 @@ export type NowlyRepository = {
   meetingAgendaSuggestions?(seriesId: string | null, meetingId: string | null): Promise<AgendaSuggestion[]>;
   meetingReport?(): Promise<MeetingReportRow[]>;
   exportMeetingReport?(path: string): Promise<MeetingExportSummary>;
+  /** Weekly stand-alone HTML report for a date range (inclusive, ISO dates). */
+  exportMeetingReportHtml?(path: string, from: string, to: string): Promise<MeetingExportSummary>;
   /** Sends a follow-up (مصوبه) to the next planned meeting of its series. */
   promoteMeetingItemToNextAgenda?(itemId: string): Promise<string>;
   // 电话簿模块：姓名 + 电话 + 分组 + 备注。搜索在界面层完成（联系人数量有上限，

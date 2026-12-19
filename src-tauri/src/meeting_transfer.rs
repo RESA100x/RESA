@@ -18,7 +18,8 @@ use tauri::State;
 use crate::db::AppDb;
 use crate::error::CommandError;
 use crate::meetings::{
-    self, Meeting, MeetingAttendee, MeetingDraft, MeetingExport, MeetingItemDraft, MAX_LATE_MINUTES,
+    self, Meeting, MeetingAttendee, MeetingDraft, MeetingExport, MeetingItem, MeetingItemDraft,
+    MAX_LATE_MINUTES,
 };
 
 const MEETING_SHEET: &str = "جلسات";
@@ -572,6 +573,170 @@ fn read_sheets(path: &Path) -> Result<Vec<(String, Vec<Vec<String>>)>, CommandEr
     Ok(sheets)
 }
 
+// --- JSON minutes (the offline HTML form) ----------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JsonMinutesFile {
+    #[serde(default)]
+    meetings: Vec<JsonMeeting>,
+    #[serde(default)]
+    items: Vec<JsonItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JsonMeeting {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    date: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    delay_reason: String,
+    #[serde(default)]
+    minutes: String,
+    #[serde(default)]
+    present: serde_json::Value,
+    #[serde(default)]
+    absent: serde_json::Value,
+    #[serde(default)]
+    excused: serde_json::Value,
+    #[serde(default)]
+    late: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JsonItem {
+    #[serde(default)]
+    meeting_id: String,
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    owner: String,
+    #[serde(default)]
+    due: String,
+    #[serde(default)]
+    progress: serde_json::Value,
+}
+
+fn json_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Number(number) => number.to_string(),
+        serde_json::Value::Bool(flag) => flag.to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn json_names(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(json_text)
+            .filter(|name| !name.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("، "),
+        other => json_text(other),
+    }
+}
+
+fn json_late(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Array(items) => items
+            .iter()
+            .filter_map(|entry| match entry {
+                serde_json::Value::Object(map) => {
+                    let name = map.get("name").map(json_text).unwrap_or_default();
+                    if name.trim().is_empty() {
+                        return None;
+                    }
+                    let minutes = map.get("minutes").map(json_text).unwrap_or_default();
+                    let minutes = minutes.trim();
+                    if minutes.is_empty() || minutes == "0" {
+                        Some(name)
+                    } else {
+                        Some(format!("{name}: {minutes}"))
+                    }
+                }
+                other => {
+                    let text = json_text(other);
+                    (!text.trim().is_empty()).then_some(text)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("، "),
+        other => json_text(other),
+    }
+}
+
+/// Turns the JSON written by the offline HTML form into the same two tables
+/// the workbook importer reads, so matching, warnings and saving stay shared.
+fn read_json_sheets(path: &Path) -> Result<Vec<(String, Vec<Vec<String>>)>, CommandError> {
+    let bytes = std::fs::read(path).map_err(CommandError::system)?;
+    let text = decode_text(&bytes);
+    let payload: JsonMinutesFile = serde_json::from_str(&text).map_err(|error| {
+        CommandError::validation("file", format!("خواندن فایل صورت‌جلسه ممکن نشد: {error}"))
+    })?;
+    let mut meeting_rows: Vec<Vec<String>> = vec![
+        MEETING_HEADERS
+            .iter()
+            .map(|header| (*header).to_owned())
+            .collect(),
+    ];
+    for meeting in &payload.meetings {
+        meeting_rows.push(vec![
+            meeting.id.clone(),
+            meeting.title.clone(),
+            meeting.date.clone(),
+            String::new(),
+            String::new(),
+            meeting.status.clone(),
+            meeting.delay_reason.clone(),
+            meeting.minutes.clone(),
+            json_names(&meeting.present),
+            json_names(&meeting.absent),
+            json_names(&meeting.excused),
+            json_late(&meeting.late),
+        ]);
+    }
+    let mut item_rows: Vec<Vec<String>> = vec![
+        ITEM_HEADERS
+            .iter()
+            .map(|header| (*header).to_owned())
+            .collect(),
+    ];
+    for item in &payload.items {
+        item_rows.push(vec![
+            item.meeting_id.clone(),
+            item.id.clone(),
+            String::new(),
+            String::new(),
+            item.kind.clone(),
+            item.title.clone(),
+            item.status.clone(),
+            item.owner.clone(),
+            item.due.clone(),
+            json_text(&item.progress),
+        ]);
+    }
+    Ok(vec![
+        (MEETING_SHEET.to_owned(), meeting_rows),
+        (ITEM_SHEET.to_owned(), item_rows),
+    ])
+}
+
 // --- Exporting the template -------------------------------------------------
 
 fn contact_names_by_id(connection: &Connection) -> Result<HashMap<String, String>, CommandError> {
@@ -855,6 +1020,866 @@ pub fn export_template(
     })
 }
 
+// --- Offline HTML minutes form ----------------------------------------------
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Attendance columns for the form: only states that were actually recorded,
+/// so an "unknown" attendee is left for the secretary to mark.
+fn form_attendance(
+    meeting: &Meeting,
+    contacts: &HashMap<String, String>,
+) -> (String, String, String, String) {
+    let name_of = |id: &str| contacts.get(id).cloned().unwrap_or_else(|| id.to_owned());
+    let mut present = Vec::new();
+    let mut absent = Vec::new();
+    let mut excused = Vec::new();
+    let mut late = Vec::new();
+    for attendee in &meeting.attendees {
+        let name = name_of(&attendee.contact_id);
+        match attendee.attendance.as_str() {
+            "absent" => absent.push(name),
+            "excused" => excused.push(name),
+            "late" => late.push(format!("{name}: {}", attendee.late_minutes)),
+            "present" => present.push(name),
+            _ => {}
+        }
+    }
+    (
+        present.join("، "),
+        absent.join("، "),
+        excused.join("، "),
+        late.join("، "),
+    )
+}
+
+pub fn export_minutes_form(
+    connection: &Connection,
+    ids: &[String],
+    path: &Path,
+) -> Result<MeetingExport, CommandError> {
+    let mut meetings = meetings::list(connection)?;
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    if !wanted.is_empty() {
+        meetings.retain(|meeting| wanted.contains(meeting.id.as_str()));
+        if meetings.is_empty() {
+            return Err(CommandError::validation(
+                "ids",
+                "جلسه‌ای برای ساخت فرم پیدا نشد.",
+            ));
+        }
+    }
+    meetings.sort_by(|left, right| {
+        left.starts_at
+            .cmp(&right.starts_at)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    let contacts = contact_names_by_id(connection)?;
+    let mut contact_list: Vec<String> = contacts.values().cloned().collect();
+    contact_list.sort();
+    contact_list.dedup();
+
+    let mut meeting_values = Vec::new();
+    let mut item_values = Vec::new();
+    for meeting in &meetings {
+        let (present, absent, excused, late) = form_attendance(meeting, &contacts);
+        let attendee_names: Vec<String> = meeting
+            .attendees
+            .iter()
+            .map(|attendee| {
+                contacts
+                    .get(&attendee.contact_id)
+                    .cloned()
+                    .unwrap_or_else(|| attendee.contact_id.clone())
+            })
+            .collect();
+        let secretary = if meeting.secretary_name.trim().is_empty() {
+            meeting.secretary_role.clone()
+        } else {
+            meeting.secretary_name.clone()
+        };
+        meeting_values.push(serde_json::json!({
+            "id": meeting.id,
+            "title": meeting.title,
+            "date": jalali_date_string(&meeting.starts_at),
+            "time": time_range(&meeting.starts_at, &meeting.ends_at),
+            "secretary": secretary,
+            "agenda": meeting.agenda,
+            "status": meeting.status,
+            "delayReason": meeting.reschedule_note,
+            "minutes": meeting.minutes,
+            "present": present,
+            "absent": absent,
+            "excused": excused,
+            "late": late,
+            "attendeeNames": attendee_names,
+        }));
+        for item in &meeting.items {
+            let owner = item
+                .owner_contact_id
+                .as_deref()
+                .and_then(|id| contacts.get(id))
+                .cloned()
+                .unwrap_or_default();
+            let due = item
+                .due_date
+                .as_deref()
+                .map(jalali_date_string)
+                .unwrap_or_default();
+            item_values.push(serde_json::json!({
+                "meetingId": meeting.id,
+                "id": item.id,
+                "kind": item.kind,
+                "title": item.title,
+                "status": item.status,
+                "owner": owner,
+                "due": due,
+                "progress": item.progress,
+            }));
+        }
+    }
+    let data = serde_json::json!({
+        "format": "resa-meeting-minutes",
+        "version": 1,
+        "meetings": meeting_values,
+        "items": item_values,
+        "contacts": contact_list,
+    });
+    let data_json = serde_json::to_string(&data)
+        .map_err(|error| CommandError::validation("file", format!("ساخت فرم ممکن نشد: {error}")))?
+        .replace("</", "<\\/");
+    let title = if meetings.len() == 1 {
+        format!("صورت‌جلسه — {}", html_escape(&meetings[0].title))
+    } else {
+        "صورت‌جلسه — RESA".to_owned()
+    };
+    let html = MINUTES_FORM_HTML
+        .replace("__RESA_TITLE__", &title)
+        .replace("__RESA_DATA__", &data_json);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(CommandError::system)?;
+        }
+    }
+    std::fs::write(path, html.as_bytes()).map_err(CommandError::system)?;
+    let bytes = std::fs::metadata(path).map_err(CommandError::system)?.len();
+    Ok(MeetingExport {
+        path: path.to_string_lossy().to_string(),
+        bytes,
+    })
+}
+
+const MINUTES_FORM_HTML: &str = r##"<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__RESA_TITLE__</title>
+<style>
+  :root { --ink:#1f2937; --muted:#6b7280; --line:#e5e7eb; --bg:#f6f7fb; --card:#ffffff; --accent:#4f46e5; --accent-ink:#ffffff; --ok:#0f9d58; --warn:#c2870a; --bad:#d93025; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family: Vazirmatn, "Segoe UI", Tahoma, sans-serif; line-height:1.7; }
+  header.top { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:16px 24px; background:var(--card); border-bottom:1px solid var(--line); box-shadow:0 2px 10px rgba(15,23,42,.05); }
+  header.top h1 { margin:0; font-size:20px; }
+  header.top .hint { margin:0; color:var(--muted); font-size:13px; flex:1 1 320px; }
+  button { font-family:inherit; cursor:pointer; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); padding:8px 14px; font-size:14px; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); font-weight:700; }
+  button.ghost { padding:4px 10px; font-size:13px; }
+  button.danger { color:var(--bad); border-color:#f3c6c2; }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px; display:flex; flex-direction:column; gap:20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; box-shadow:0 4px 18px rgba(15,23,42,.04); }
+  .card h2 { margin:0 0 4px; font-size:18px; }
+  .meta { color:var(--muted); font-size:13px; display:flex; flex-wrap:wrap; gap:8px 16px; margin-bottom:14px; }
+  .meta b { color:var(--ink); font-weight:600; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px; }
+  label.field { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--muted); }
+  label.field > span { font-weight:600; color:var(--ink); }
+  input, select, textarea { font-family:inherit; font-size:14px; color:var(--ink); padding:8px 10px; border:1px solid var(--line); border-radius:10px; background:#fff; width:100%; }
+  textarea { min-height:110px; resize:vertical; line-height:1.8; }
+  .agenda-note { background:#f8f9ff; border:1px dashed #c7cbf5; border-radius:10px; padding:10px 12px; font-size:13px; margin-bottom:14px; white-space:pre-wrap; }
+  .items { margin-top:18px; display:flex; flex-direction:column; gap:10px; }
+  .items h3 { margin:0; font-size:15px; }
+  .item { display:grid; grid-template-columns: 110px minmax(180px, 1fr) 150px 160px 120px 90px 36px; gap:8px; align-items:end; padding:10px; border:1px solid var(--line); border-radius:12px; background:#fbfbfe; }
+  .item label { font-size:11px; color:var(--muted); display:flex; flex-direction:column; gap:3px; }
+  .item .rm { align-self:end; height:38px; }
+  .add-row { margin-top:10px; }
+  .saved { color:var(--ok); font-size:13px; }
+  @media (max-width: 860px) { .item { grid-template-columns: 1fr 1fr; } }
+  @media print { header.top, .add-row, .rm { display:none !important; } body { background:#fff; } .card { box-shadow:none; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>فرم صورت‌جلسه</h1>
+  <p class="hint">وضعیت جلسه، صورت‌جلسه، حضور و غیاب و بندهای دستور کار/مصوبات را تکمیل کنید. برای بند جدید «افزودن بند» را بزنید. سپس «ذخیره و دریافت فایل» را بزنید و فایل JSON را برای مدیر ارسال کنید.</p>
+  <button id="download" class="primary" type="button">ذخیره و دریافت فایل</button>
+  <span id="saved" class="saved"></span>
+</header>
+<main id="app"></main>
+<datalist id="contacts"></datalist>
+<script type="application/json" id="resa-data">__RESA_DATA__</script>
+<script>
+(function () {
+  var data = JSON.parse(document.getElementById('resa-data').textContent);
+  var MEETING_STATUS = [['planned', 'برنامه‌ریزی‌شده'], ['held', 'برگزارشده'], ['held_late', 'با تأخیر برگزار شد'], ['cancelled', 'لغوشده']];
+  var KIND = [['agenda', 'دستور کار'], ['followup', 'مصوبه']];
+  var AGENDA_STATUS = [['open', 'مطرح نشده'], ['discussed', 'مطرح شد'], ['suspended', 'معلق'], ['deferred', 'موکول به جلسهٔ بعد'], ['dropped', 'حذف شد'], ['decided', 'مصوبه شد']];
+  var ACTION_STATUS = [['open', 'باز'], ['in_progress', 'در جریان'], ['done', 'انجام شد'], ['cancelled', 'لغو شد']];
+  var datalist = document.getElementById('contacts');
+  (data.contacts || []).forEach(function (name) {
+    var option = document.createElement('option');
+    option.value = name;
+    datalist.appendChild(option);
+  });
+  var app = document.getElementById('app');
+  var state = { meetings: data.meetings || [], items: data.items || [] };
+
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (key) {
+      if (key === 'text') node.textContent = attrs[key];
+      else if (key.indexOf('on') === 0) node.addEventListener(key.slice(2), attrs[key]);
+      else if (attrs[key] !== null && attrs[key] !== undefined) node.setAttribute(key, attrs[key]);
+    });
+    (children || []).forEach(function (child) { if (child) node.appendChild(child); });
+    return node;
+  }
+  function fillOptions(select, list, selected) {
+    select.innerHTML = '';
+    list.forEach(function (pair) {
+      var option = document.createElement('option');
+      option.value = pair[0];
+      option.textContent = pair[1];
+      if (pair[0] === selected) option.selected = true;
+      select.appendChild(option);
+    });
+  }
+  function statusList(kind) { return kind === 'agenda' ? AGENDA_STATUS : ACTION_STATUS; }
+
+  function itemRow(meetingId, item) {
+    var kindSelect = el('select', {});
+    fillOptions(kindSelect, KIND, item.kind || 'agenda');
+    var statusSelect = el('select', {});
+    fillOptions(statusSelect, statusList(item.kind || 'agenda'), item.status || 'open');
+    kindSelect.addEventListener('change', function () {
+      fillOptions(statusSelect, statusList(kindSelect.value), 'open');
+    });
+    var title = el('input', { type: 'text', value: item.title || '', placeholder: 'عنوان بند' });
+    var owner = el('input', { type: 'text', value: item.owner || '', placeholder: 'نام مسئول', list: 'contacts' });
+    var due = el('input', { type: 'text', value: item.due || '', placeholder: '1405/10/01' });
+    var progress = el('input', { type: 'number', min: '0', max: '100', value: String(item.progress == null ? 0 : item.progress) });
+    var remove = el('button', { type: 'button', class: 'ghost danger rm', text: '×', title: 'حذف بند' });
+    var row = el('div', { class: 'item' }, [
+      el('label', { text: 'نوع' }, [kindSelect]),
+      el('label', { text: 'عنوان' }, [title]),
+      el('label', { text: 'وضعیت' }, [statusSelect]),
+      el('label', { text: 'مسئول اقدام' }, [owner]),
+      el('label', { text: 'مهلت' }, [due]),
+      el('label', { text: 'پیشرفت٪' }, [progress]),
+      remove
+    ]);
+    row._read = function () {
+      return {
+        meetingId: meetingId,
+        id: item.id || '',
+        kind: kindSelect.value,
+        title: title.value.trim(),
+        status: statusSelect.value,
+        owner: owner.value.trim(),
+        due: due.value.trim(),
+        progress: Number(progress.value) || 0
+      };
+    };
+    remove.addEventListener('click', function () { row.remove(); });
+    return row;
+  }
+
+  function meetingCard(meeting) {
+    var statusSelect = el('select', {});
+    fillOptions(statusSelect, MEETING_STATUS, meeting.status || 'planned');
+    var delay = el('input', { type: 'text', value: meeting.delayReason || '', placeholder: 'در صورت تأخیر یا جابه‌جایی' });
+    var minutes = el('textarea', { placeholder: 'متن صورت‌جلسه…' });
+    minutes.value = meeting.minutes || '';
+    var present = el('input', { type: 'text', value: meeting.present || '', list: 'contacts', placeholder: 'نام‌ها با ، جدا شوند' });
+    var absent = el('input', { type: 'text', value: meeting.absent || '', list: 'contacts' });
+    var excused = el('input', { type: 'text', value: meeting.excused || '', list: 'contacts' });
+    var late = el('input', { type: 'text', value: meeting.late || '', placeholder: 'نام: دقیقه' });
+
+    var itemsWrap = el('div', { class: 'items' });
+    itemsWrap.appendChild(el('h3', { text: 'بندهای دستور کار و مصوبات' }));
+    var rows = [];
+    state.items.filter(function (it) { return it.meetingId === meeting.id; }).forEach(function (it) {
+      var row = itemRow(meeting.id, it);
+      rows.push(row);
+      itemsWrap.appendChild(row);
+    });
+    var add = el('button', { type: 'button', class: 'add-row ghost', text: '+ افزودن بند' });
+    add.addEventListener('click', function () {
+      var row = itemRow(meeting.id, { kind: 'agenda', status: 'open', title: '', owner: '', due: '', progress: 0 });
+      rows.push(row);
+      itemsWrap.insertBefore(row, add);
+    });
+    itemsWrap.appendChild(add);
+
+    var meta = el('div', { class: 'meta' });
+    [['تاریخ', meeting.date], ['ساعت', meeting.time], ['دبیر', meeting.secretary]].forEach(function (pair) {
+      if (!pair[1]) return;
+      var span = el('span', {});
+      span.appendChild(el('b', { text: pair[0] + ': ' }));
+      span.appendChild(document.createTextNode(pair[1]));
+      meta.appendChild(span);
+    });
+    if (meeting.attendeeNames && meeting.attendeeNames.length) {
+      var span = el('span', {});
+      span.appendChild(el('b', { text: 'مدعوین: ' }));
+      span.appendChild(document.createTextNode(meeting.attendeeNames.join('، ')));
+      meta.appendChild(span);
+    }
+
+    var card = el('section', { class: 'card' }, [el('h2', { text: meeting.title || 'جلسه' }), meta]);
+    if (meeting.agenda) card.appendChild(el('div', { class: 'agenda-note', text: 'دستور کار: ' + meeting.agenda }));
+    card.appendChild(el('div', { class: 'grid' }, [
+      el('label', { class: 'field' }, [el('span', { text: 'وضعیت جلسه' }), statusSelect]),
+      el('label', { class: 'field' }, [el('span', { text: 'دلیل تأخیر / جابه‌جایی' }), delay]),
+      el('label', { class: 'field' }, [el('span', { text: 'حاضران' }), present]),
+      el('label', { class: 'field' }, [el('span', { text: 'غایبان' }), absent]),
+      el('label', { class: 'field' }, [el('span', { text: 'معذوران' }), excused]),
+      el('label', { class: 'field' }, [el('span', { text: 'تأخیر (نام: دقیقه)' }), late])
+    ]));
+    card.appendChild(el('label', { class: 'field', style: 'margin-top:12px' }, [el('span', { text: 'صورت‌جلسه' }), minutes]));
+    card.appendChild(itemsWrap);
+
+    card._read = function () {
+      var outItems = [];
+      rows.forEach(function (row) {
+        var value = row._read();
+        if (value.title || value.id) outItems.push(value);
+      });
+      return {
+        meeting: {
+          id: meeting.id,
+          title: meeting.title,
+          date: meeting.date,
+          status: statusSelect.value,
+          delayReason: delay.value.trim(),
+          minutes: minutes.value,
+          present: present.value.trim(),
+          absent: absent.value.trim(),
+          excused: excused.value.trim(),
+          late: late.value.trim()
+        },
+        items: outItems
+      };
+    };
+    return card;
+  }
+
+  var cards = state.meetings.map(function (meeting) {
+    var card = meetingCard(meeting);
+    app.appendChild(card);
+    return card;
+  });
+
+  document.getElementById('download').addEventListener('click', function () {
+    var meetings = [];
+    var items = [];
+    cards.forEach(function (card) {
+      var read = card._read();
+      meetings.push(read.meeting);
+      items = items.concat(read.items);
+    });
+    var payload = {
+      format: 'resa-meeting-minutes',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      meetings: meetings,
+      items: items
+    };
+    var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.href = url;
+    var stamp = (meetings[0] && meetings[0].date ? meetings[0].date : 'resa').replace(/[\/\\]/g, '-');
+    link.download = 'minutes-' + stamp + '.json';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    document.getElementById('saved').textContent = 'فایل ذخیره شد؛ آن را برای مدیر ارسال کنید.';
+  });
+})();
+</script>
+</body>
+</html>
+"##;
+
+// --- Weekly HTML report -----------------------------------------------------
+
+fn is_overdue_followup(item: &MeetingItem, today: &str) -> bool {
+    item.kind == "followup"
+        && matches!(item.status.as_str(), "open" | "in_progress")
+        && item.due_date.as_deref().is_some_and(|due| due < today)
+}
+
+fn owner_display(owner_contact_id: Option<&str>, contacts: &HashMap<String, String>) -> String {
+    owner_contact_id
+        .and_then(|id| contacts.get(id))
+        .cloned()
+        .unwrap_or_else(|| "بدون مسئول".to_owned())
+}
+
+fn attendance_lists(
+    meeting: &Meeting,
+    contacts: &HashMap<String, String>,
+) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
+    let mut present = Vec::new();
+    let mut late = Vec::new();
+    let mut absent = Vec::new();
+    let mut excused = Vec::new();
+    for attendee in &meeting.attendees {
+        let name = contacts
+            .get(&attendee.contact_id)
+            .cloned()
+            .unwrap_or_else(|| attendee.contact_id.clone());
+        match attendee.attendance.as_str() {
+            "present" => present.push(name),
+            "late" => late.push(format!("{name} ({} دقیقه)", attendee.late_minutes)),
+            "absent" => absent.push(name),
+            "excused" => excused.push(name),
+            _ => {}
+        }
+    }
+    (present, late, absent, excused)
+}
+
+struct OwnerStat {
+    name: String,
+    total: i64,
+    done: i64,
+    open: i64,
+    overdue: i64,
+}
+
+pub fn export_report_html(
+    connection: &Connection,
+    path: &Path,
+    from: &str,
+    to: &str,
+) -> Result<MeetingExport, CommandError> {
+    let from_date = NaiveDate::parse_from_str(from.trim(), "%Y-%m-%d")
+        .map_err(|_| CommandError::validation("from", "تاریخ شروع معتبر نیست."))?;
+    let to_date = NaiveDate::parse_from_str(to.trim(), "%Y-%m-%d")
+        .map_err(|_| CommandError::validation("to", "تاریخ پایان معتبر نیست."))?;
+    let (from_date, to_date) = if from_date <= to_date {
+        (from_date, to_date)
+    } else {
+        (to_date, from_date)
+    };
+    let from_iso = from_date.format("%Y-%m-%d").to_string();
+    let to_iso = to_date.format("%Y-%m-%d").to_string();
+    let today_date = chrono::Local::now().date_naive();
+    let today = today_date.format("%Y-%m-%d").to_string();
+
+    let contacts = contact_names_by_id(connection)?;
+    let mut meetings = meetings::list(connection)?;
+    meetings.sort_by(|left, right| {
+        left.starts_at
+            .cmp(&right.starts_at)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    let in_range = |meeting: &Meeting| -> bool {
+        let day = meeting.starts_at.get(0..10).unwrap_or("");
+        day >= from_iso.as_str() && day <= to_iso.as_str()
+    };
+
+    // Overdue follow-ups across every meeting.
+    let mut overdue: Vec<(String, String, String, String, String, i64, i64)> = Vec::new();
+    for meeting in &meetings {
+        for item in &meeting.items {
+            if !is_overdue_followup(item, &today) {
+                continue;
+            }
+            let due = item.due_date.clone().unwrap_or_default();
+            let days_late = NaiveDate::parse_from_str(&due, "%Y-%m-%d")
+                .ok()
+                .map(|due_date| (today_date - due_date).num_days())
+                .unwrap_or(0);
+            overdue.push((
+                meeting.title.clone(),
+                item.title.clone(),
+                owner_display(item.owner_contact_id.as_deref(), &contacts),
+                due,
+                item.status.clone(),
+                item.progress,
+                days_late,
+            ));
+        }
+    }
+    overdue.sort_by(|left, right| right.6.cmp(&left.6).then_with(|| left.1.cmp(&right.1)));
+
+    // Per-owner roll-up: follow-ups of meetings in range plus overdue ones.
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut owner_rows: Vec<(String, String, bool)> = Vec::new();
+    for meeting in &meetings {
+        let ranged = in_range(meeting);
+        for item in &meeting.items {
+            if item.kind != "followup" {
+                continue;
+            }
+            let is_overdue = is_overdue_followup(item, &today);
+            if !ranged && !is_overdue {
+                continue;
+            }
+            if !seen.insert(item.id.clone()) {
+                continue;
+            }
+            owner_rows.push((
+                owner_display(item.owner_contact_id.as_deref(), &contacts),
+                item.status.clone(),
+                is_overdue,
+            ));
+        }
+    }
+    let mut stats: HashMap<String, OwnerStat> = HashMap::new();
+    for (owner, status, is_overdue) in &owner_rows {
+        let entry = stats.entry(owner.clone()).or_insert_with(|| OwnerStat {
+            name: owner.clone(),
+            total: 0,
+            done: 0,
+            open: 0,
+            overdue: 0,
+        });
+        entry.total += 1;
+        match status.as_str() {
+            "done" => entry.done += 1,
+            "cancelled" => {}
+            _ => entry.open += 1,
+        }
+        if *is_overdue {
+            entry.overdue += 1;
+        }
+    }
+    let mut owner_stats: Vec<OwnerStat> = stats.into_values().collect();
+    owner_stats.sort_by(|left, right| {
+        right
+            .overdue
+            .cmp(&left.overdue)
+            .then_with(|| right.total.cmp(&left.total))
+            .then_with(|| left.name.cmp(&right.name))
+    });
+
+    let period: Vec<&Meeting> = meetings.iter().filter(|meeting| in_range(meeting)).collect();
+    let held = period
+        .iter()
+        .filter(|meeting| matches!(meeting.status.as_str(), "held" | "held_late"))
+        .count();
+    let cancelled = period
+        .iter()
+        .filter(|meeting| meeting.status == "cancelled")
+        .count();
+    let mut attendance_present = 0i64;
+    let mut attendance_late = 0i64;
+    let mut attendance_absent = 0i64;
+    let mut attendance_total = 0i64;
+    for meeting in &period {
+        attendance_total += meeting.attendees.len() as i64;
+        for attendee in &meeting.attendees {
+            match attendee.attendance.as_str() {
+                "present" => attendance_present += 1,
+                "late" => attendance_late += 1,
+                "absent" | "excused" => attendance_absent += 1,
+                _ => {}
+            }
+        }
+    }
+    let actions_total = owner_rows.len() as i64;
+    let actions_done = owner_rows.iter().filter(|row| row.1 == "done").count() as i64;
+    let actions_open = owner_rows
+        .iter()
+        .filter(|row| matches!(row.1.as_str(), "open" | "in_progress"))
+        .count() as i64;
+    let actions_overdue = owner_rows.iter().filter(|row| row.2).count() as i64;
+
+    let mut body = String::new();
+    body.push_str("<section class=\"cards\">");
+    body.push_str(&format!(
+        "<div class=\"stat\"><span>جلسات بازه</span><b>{}</b><small>برگزارشده {} · لغوشده {}</small></div>",
+        period.len(),
+        held,
+        cancelled
+    ));
+    body.push_str(&format!(
+        "<div class=\"stat\"><span>مصوبات / اقدامات</span><b>{}</b></div>",
+        actions_total
+    ));
+    body.push_str(&format!(
+        "<div class=\"stat ok\"><span>انجام‌شده</span><b>{}</b></div>",
+        actions_done
+    ));
+    body.push_str(&format!(
+        "<div class=\"stat warn\"><span>در جریان / باز</span><b>{}</b></div>",
+        actions_open
+    ));
+    body.push_str(&format!(
+        "<div class=\"stat bad\"><span>عقب‌افتاده</span><b>{}</b></div>",
+        actions_overdue
+    ));
+    body.push_str(&format!(
+        "<div class=\"stat\"><span>حضور</span><b>{} از {}</b><small>با تأخیر {} · غایب {}</small></div>",
+        attendance_present + attendance_late,
+        attendance_total,
+        attendance_late,
+        attendance_absent
+    ));
+    body.push_str("</section>");
+
+    body.push_str(&format!(
+        "<section class=\"block\"><h2>مصوبات عقب‌افتاده <span class=\"count\">{}</span></h2>",
+        overdue.len()
+    ));
+    if overdue.is_empty() {
+        body.push_str("<p class=\"empty\">مصوبهٔ عقب‌افتاده‌ای نیست.</p>");
+    } else {
+        body.push_str("<table><thead><tr><th>جلسه</th><th>عنوان</th><th>مسئول</th><th>مهلت</th><th>وضعیت</th><th>پیشرفت</th><th>تأخیر</th></tr></thead><tbody>");
+        for (meeting_title, title, owner, due, status, progress, days_late) in &overdue {
+            body.push_str(&format!(
+                "<tr class=\"overdue\"><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}٪</td><td>{} روز</td></tr>",
+                html_escape(meeting_title),
+                html_escape(title),
+                html_escape(owner),
+                html_escape(&jalali_date_string(due)),
+                html_escape(action_status_label(status)),
+                progress,
+                days_late
+            ));
+        }
+        body.push_str("</tbody></table>");
+    }
+    body.push_str("</section>");
+
+    body.push_str("<section class=\"block\"><h2>وضعیت به تفکیک مسئول</h2>");
+    if owner_stats.is_empty() {
+        body.push_str("<p class=\"empty\">مصوبه‌ای در این بازه نیست.</p>");
+    } else {
+        body.push_str("<table><thead><tr><th>مسئول</th><th>کل</th><th>انجام‌شده</th><th>در جریان / باز</th><th>عقب‌افتاده</th></tr></thead><tbody>");
+        for stat in &owner_stats {
+            body.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td{}>{}</td></tr>",
+                html_escape(&stat.name),
+                stat.total,
+                stat.done,
+                stat.open,
+                if stat.overdue > 0 { " class=\"bad\"" } else { "" },
+                stat.overdue
+            ));
+        }
+        body.push_str("</tbody></table>");
+    }
+    body.push_str("</section>");
+
+    body.push_str("<section class=\"block\"><h2>جلسات بازه</h2>");
+    if period.is_empty() {
+        body.push_str("<p class=\"empty\">در این بازه جلسه‌ای ثبت نشده است.</p>");
+    }
+    for meeting in &period {
+        let (present, late, absent, excused) = attendance_lists(meeting, &contacts);
+        let badge = match meeting.status.as_str() {
+            "held" => "ok",
+            "held_late" => "warn",
+            "cancelled" => "muted",
+            _ => "info",
+        };
+        body.push_str("<article class=\"meeting\">");
+        body.push_str(&format!(
+            "<div class=\"meeting-head\"><h3>{}</h3><span class=\"badge {}\">{}</span></div>",
+            html_escape(&meeting.title),
+            badge,
+            html_escape(meeting_status_label(&meeting.status))
+        ));
+        let secretary = if meeting.secretary_name.trim().is_empty() {
+            meeting.secretary_role.clone()
+        } else {
+            meeting.secretary_name.clone()
+        };
+        let secretary_text = if secretary.trim().is_empty() {
+            "—".to_owned()
+        } else {
+            secretary
+        };
+        body.push_str(&format!(
+            "<div class=\"meeting-meta\">{} · {} · دبیر: {}</div>",
+            html_escape(&jalali_date_string(&meeting.starts_at)),
+            html_escape(&time_range(&meeting.starts_at, &meeting.ends_at)),
+            html_escape(&secretary_text)
+        ));
+        let mut attendance_bits: Vec<String> = Vec::new();
+        if !present.is_empty() {
+            attendance_bits.push(format!("حاضر: {}", html_escape(&present.join("، "))));
+        }
+        if !late.is_empty() {
+            attendance_bits.push(format!("با تأخیر: {}", html_escape(&late.join("، "))));
+        }
+        if !absent.is_empty() {
+            attendance_bits.push(format!("غایب: {}", html_escape(&absent.join("، "))));
+        }
+        if !excused.is_empty() {
+            attendance_bits.push(format!("معذور: {}", html_escape(&excused.join("، "))));
+        }
+        if !attendance_bits.is_empty() {
+            body.push_str(&format!(
+                "<div class=\"attendance\">{}</div>",
+                attendance_bits.join(" · ")
+            ));
+        }
+        if !meeting.minutes.trim().is_empty() {
+            body.push_str(&format!(
+                "<div class=\"minutes\"><b>صورت‌جلسه:</b><div>{}</div></div>",
+                html_escape(&meeting.minutes).replace('\n', "<br>")
+            ));
+        }
+        if !meeting.items.is_empty() {
+            body.push_str("<table class=\"items\"><thead><tr><th>نوع</th><th>عنوان</th><th>وضعیت</th><th>مسئول</th><th>مهلت</th><th>پیشرفت</th></tr></thead><tbody>");
+            for item in &meeting.items {
+                let status_label = if item.kind == "agenda" {
+                    agenda_status_label(&item.status)
+                } else {
+                    action_status_label(&item.status)
+                };
+                let owner = item
+                    .owner_contact_id
+                    .as_deref()
+                    .and_then(|id| contacts.get(id))
+                    .cloned()
+                    .unwrap_or_default();
+                let owner_text = if owner.is_empty() {
+                    "—".to_owned()
+                } else {
+                    owner
+                };
+                let due = item
+                    .due_date
+                    .as_deref()
+                    .map(jalali_date_string)
+                    .unwrap_or_default();
+                let due_text = if due.is_empty() {
+                    "—".to_owned()
+                } else {
+                    due
+                };
+                let is_overdue = is_overdue_followup(item, &today);
+                body.push_str(&format!(
+                    "<tr{}><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}٪</td></tr>",
+                    if is_overdue { " class=\"overdue\"" } else { "" },
+                    html_escape(item_kind_label(&item.kind)),
+                    html_escape(&item.title),
+                    html_escape(status_label),
+                    html_escape(&owner_text),
+                    html_escape(&due_text),
+                    item.progress
+                ));
+            }
+            body.push_str("</tbody></table>");
+        }
+        body.push_str("</article>");
+    }
+    body.push_str("</section>");
+
+    let range_label = format!(
+        "{} تا {}",
+        jalali_date_string(&from_iso),
+        jalali_date_string(&to_iso)
+    );
+    let generated = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let html = REPORT_HTML
+        .replace("__RESA_TITLE__", "گزارش هفتگی جلسات و مصوبات")
+        .replace("__RESA_RANGE__", &html_escape(&range_label))
+        .replace("__RESA_GENERATED__", &html_escape(&generated))
+        .replace("__RESA_BODY__", &body);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(CommandError::system)?;
+        }
+    }
+    std::fs::write(path, html.as_bytes()).map_err(CommandError::system)?;
+    let bytes = std::fs::metadata(path).map_err(CommandError::system)?.len();
+    Ok(MeetingExport {
+        path: path.to_string_lossy().to_string(),
+        bytes,
+    })
+}
+
+const REPORT_HTML: &str = r##"<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__RESA_TITLE__</title>
+<style>
+  :root { --ink:#1f2937; --muted:#6b7280; --line:#e5e7eb; --bg:#f6f7fb; --card:#ffffff; --ok:#0f9d58; --warn:#c2870a; --bad:#d93025; --info:#2563eb; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family: Vazirmatn, "Segoe UI", Tahoma, sans-serif; line-height:1.7; }
+  header.report-head { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:22px 28px; background:var(--card); border-bottom:1px solid var(--line); }
+  header.report-head h1 { margin:0; font-size:22px; }
+  header.report-head .range { margin:4px 0 0; color:var(--muted); font-size:14px; }
+  header.report-head .range b { color:var(--ink); }
+  header.report-head button { font-family:inherit; cursor:pointer; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); padding:8px 14px; font-size:14px; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px; display:flex; flex-direction:column; gap:20px; }
+  .cards { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:12px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; display:flex; flex-direction:column; gap:2px; }
+  .stat span { color:var(--muted); font-size:13px; }
+  .stat b { font-size:26px; }
+  .stat small { color:var(--muted); font-size:12px; }
+  .stat.ok b { color:var(--ok); }
+  .stat.warn b { color:var(--warn); }
+  .stat.bad b { color:var(--bad); }
+  .block { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px 20px; }
+  .block h2 { margin:0 0 12px; font-size:17px; display:flex; align-items:center; gap:8px; }
+  .block h2 .count { background:#eef2ff; color:#3730a3; border-radius:999px; padding:1px 10px; font-size:13px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:right; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:12px; }
+  tr.overdue td { background:#fff5f5; }
+  td.bad { color:var(--bad); font-weight:700; }
+  .empty { color:var(--muted); margin:4px 0; }
+  .meeting { border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin-top:12px; }
+  .meeting-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .meeting-head h3 { margin:0; font-size:16px; }
+  .badge { border-radius:999px; padding:2px 10px; font-size:12px; white-space:nowrap; }
+  .badge.ok { background:#e7f7ee; color:#0b7a43; }
+  .badge.warn { background:#fdf3df; color:#8a5a00; }
+  .badge.muted { background:#eef0f3; color:#5b6472; }
+  .badge.info { background:#e8f0fe; color:#1d4ed8; }
+  .meeting-meta { color:var(--muted); font-size:13px; margin:4px 0 8px; }
+  .attendance { font-size:13px; margin-bottom:8px; }
+  .minutes { background:#f8f9ff; border:1px dashed #c7cbf5; border-radius:10px; padding:10px 12px; font-size:13px; margin-bottom:10px; }
+  table.items { margin-top:6px; }
+  footer.report-foot { text-align:center; color:var(--muted); font-size:12px; padding:18px; }
+  @media print { header.report-head button { display:none; } body { background:#fff; } .block, .stat, .meeting { box-shadow:none; } }
+</style>
+</head>
+<body>
+<header class="report-head">
+  <div>
+    <h1>گزارش هفتگی جلسات و مصوبات</h1>
+    <p class="range">بازهٔ گزارش: <b>__RESA_RANGE__</b></p>
+  </div>
+  <div class="no-print">
+    <button type="button" onclick="window.print()">چاپ / PDF</button>
+  </div>
+</header>
+<main>
+__RESA_BODY__
+</main>
+<footer class="report-foot">تولیدشده توسط RESA · __RESA_GENERATED__</footer>
+</body>
+</html>
+"##;
+
 // --- Importing filled minutes ----------------------------------------------
 
 fn draft_from_meeting(meeting: &Meeting) -> MeetingDraft {
@@ -1065,7 +2090,16 @@ pub fn import_minutes(
     path: &Path,
     commit: bool,
 ) -> Result<MeetingImportSummary, CommandError> {
-    let sheets = read_sheets(path)?;
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let sheets = if extension == "json" {
+        read_json_sheets(path)?
+    } else {
+        read_sheets(path)?
+    };
     let mut meeting_rows: Option<&Vec<Vec<String>>> = None;
     let mut item_rows: Option<&Vec<Vec<String>>> = None;
     for (name, rows) in &sheets {
@@ -1435,6 +2469,27 @@ pub fn import_meeting_minutes(
     import_minutes(&mut connection, Path::new(&path), commit)
 }
 
+#[tauri::command]
+pub fn export_meeting_minutes_form(
+    db: State<'_, AppDb>,
+    path: String,
+    ids: Vec<String>,
+) -> Result<MeetingExport, CommandError> {
+    let connection = db.0.lock().map_err(CommandError::database)?;
+    export_minutes_form(&connection, &ids, Path::new(&path))
+}
+
+#[tauri::command]
+pub fn export_meeting_report_html(
+    db: State<'_, AppDb>,
+    path: String,
+    from: String,
+    to: String,
+) -> Result<MeetingExport, CommandError> {
+    let connection = db.0.lock().map_err(CommandError::database)?;
+    export_report_html(&connection, Path::new(&path), &from, &to)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1778,5 +2833,144 @@ mod tests {
         let draft = draft_from_meeting(&meeting);
         assert_eq!(draft.items[0].task_id.as_deref(), Some("task"));
         assert_eq!(draft.items[0].carried_from_meeting_id.as_deref(), Some("prev"));
+    }
+
+    #[test]
+    fn minutes_form_embeds_meeting_items_and_contacts() {
+        let mut connection = memory_db();
+        let meeting = seed(&mut connection);
+        let path =
+            std::env::temp_dir().join(format!("resa-form-{}.html", std::process::id()));
+        export_minutes_form(&connection, &[meeting.id.clone()], &path).unwrap();
+        let html = std::fs::read_to_string(&path).unwrap();
+        assert!(html.contains("resa-meeting-minutes"));
+        assert!(html.contains("جلسه انبار"));
+        assert!(html.contains("موجودی انبار"));
+        assert!(html.contains("علی رضایی"));
+        assert!(!html.contains("__RESA_DATA__"));
+        if std::env::var("RESA_KEEP_FORM").is_err() {
+            let _ = std::fs::remove_file(&path);
+        } else {
+            println!("kept form at {}", path.display());
+        }
+    }
+
+    #[test]
+    fn json_import_updates_meeting_and_items() {
+        let mut connection = memory_db();
+        let meeting = seed(&mut connection);
+        let agenda = meeting
+            .items
+            .iter()
+            .find(|item| item.kind == "agenda")
+            .unwrap();
+        let followup = meeting
+            .items
+            .iter()
+            .find(|item| item.kind == "followup")
+            .unwrap();
+        let payload = serde_json::json!({
+            "format": "resa-meeting-minutes",
+            "version": 1,
+            "meetings": [{
+                "id": meeting.id,
+                "title": "جلسه انبار",
+                "date": "1405/09/25",
+                "status": "held",
+                "delayReason": "",
+                "minutes": "صورت‌جلسه از فرم",
+                "present": ["علی رضایی"],
+                "absent": [],
+                "excused": [],
+                "late": []
+            }],
+            "items": [
+                {
+                    "meetingId": meeting.id,
+                    "id": agenda.id,
+                    "kind": "agenda",
+                    "title": "موجودی انبار",
+                    "status": "discussed",
+                    "owner": "",
+                    "due": "",
+                    "progress": 0
+                },
+                {
+                    "meetingId": meeting.id,
+                    "id": followup.id,
+                    "kind": "followup",
+                    "title": "تهیه گزارش",
+                    "status": "in_progress",
+                    "owner": "علی رضایی",
+                    "due": "1405/10/01",
+                    "progress": 40
+                },
+                {
+                    "meetingId": meeting.id,
+                    "id": "",
+                    "kind": "followup",
+                    "title": "بند جدید از فرم",
+                    "status": "open",
+                    "owner": "علی رضایی",
+                    "due": "1405/10/05",
+                    "progress": 0
+                }
+            ]
+        });
+        let path =
+            std::env::temp_dir().join(format!("resa-import-{}.json", std::process::id()));
+        std::fs::write(&path, serde_json::to_string(&payload).unwrap().as_bytes()).unwrap();
+        let preview = import_minutes(&mut connection, &path, false).unwrap();
+        assert_eq!(preview.created_items, 1);
+        assert_eq!(preview.updated_items, 2);
+        let summary = import_minutes(&mut connection, &path, true).unwrap();
+        assert_eq!(summary.updated_meetings, 1);
+        let saved = meetings::list(&connection).unwrap().remove(0);
+        assert_eq!(saved.status, "held");
+        assert_eq!(saved.minutes, "صورت‌جلسه از فرم");
+        assert_eq!(saved.attendees[0].attendance, "present");
+        let agenda_saved = saved
+            .items
+            .iter()
+            .find(|item| item.id == agenda.id)
+            .unwrap();
+        assert_eq!(agenda_saved.status, "discussed");
+        let followup_saved = saved
+            .items
+            .iter()
+            .find(|item| item.id == followup.id)
+            .unwrap();
+        assert_eq!(followup_saved.status, "in_progress");
+        assert_eq!(followup_saved.progress, 40);
+        assert_eq!(followup_saved.due_date.as_deref(), Some("2026-12-22"));
+        assert!(saved
+            .items
+            .iter()
+            .any(|item| item.title == "بند جدید از فرم"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn report_html_lists_overdue_and_owner_stats() {
+        let mut connection = memory_db();
+        let meeting = seed(&mut connection);
+        let mut all = meetings::list(&connection).unwrap();
+        let mut draft = draft_from_meeting(&all.remove(0));
+        for item in &mut draft.items {
+            if item.kind == "followup" {
+                item.due_date = Some("2020-01-01".into());
+            }
+        }
+        meetings::save(&mut connection, Some(&meeting.id), draft).unwrap();
+        let path =
+            std::env::temp_dir().join(format!("resa-report-{}.html", std::process::id()));
+        export_report_html(&connection, &path, "2026-12-14", "2026-12-20").unwrap();
+        let html = std::fs::read_to_string(&path).unwrap();
+        assert!(html.contains("گزارش هفتگی جلسات و مصوبات"));
+        assert!(html.contains("تهیه گزارش"));
+        assert!(html.contains("علی رضایی"));
+        assert!(html.contains("عقب‌افتاده"));
+        assert!(html.contains("1405/09/25"));
+        let _ = std::fs::remove_file(&path);
     }
 }

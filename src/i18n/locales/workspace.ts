@@ -213,11 +213,11 @@ const fa: Record<string, string> = {
   'meeting.reportNoMatch': 'جلسه‌ای با این فیلتر نیست.',
   'meeting.actionOwner': 'مسئول: {name}',
   'meeting.templateExport': 'قالب صورت‌جلسه',
-  'meeting.templateFilter': 'فایل اکسل',
-  'meeting.templateHint': 'قالب اکسل برای تکمیل توسط دبیر جلسه (جلسات انتخاب‌شده یا همهٔ جلسات)',
+  'meeting.templateFilter': 'فایل HTML',
+  'meeting.templateHint': 'فرم HTML آفلاین برای تکمیل توسط دبیر جلسه (جلسات انتخاب‌شده یا همهٔ جلسات)',
   'meeting.templateExported': 'قالب صورت‌جلسه در {path} ذخیره شد.',
   'meeting.minutesImport': 'ورود صورت‌جلسه',
-  'meeting.importFilter': 'فایل اکسل یا CSV',
+  'meeting.importFilter': 'فایل صورت‌جلسه (JSON، اکسل یا CSV)',
   'meeting.importHint': 'خواندن فایل تکمیل‌شدهٔ دبیر جلسه و افزودن به صورت‌جلسه و مصوبات',
   'meeting.importPreviewTitle': 'ورود صورت‌جلسه',
   'meeting.importPreviewBody': '{meetings} جلسه به‌روزرسانی می‌شود · {created} بند جدید · {updated} بند ویرایش‌شده · {skipped} ردیف ردشده',
@@ -225,7 +225,12 @@ const fa: Record<string, string> = {
   'meeting.importConfirm': 'تأیید و ذخیره',
   'meeting.importing': 'در حال ذخیره…',
   'meeting.imported': '{meetings} جلسه به‌روزرسانی شد · {created} بند جدید · {updated} بند ویرایش‌شده.',
-  'meeting.importFailed': 'ورود صورت‌جلسه ممکن نشد.'
+  'meeting.importFailed': 'ورود صورت‌جلسه ممکن نشد.',
+  'meeting.reportWeekly': 'گزارش هفتگی (HTML)',
+  'meeting.reportFilterHtml': 'فایل HTML',
+  'meeting.reportFrom': 'از تاریخ',
+  'meeting.reportTo': 'تا تاریخ',
+  'meeting.reportHtmlExported': 'گزارش هفتگی در {path} ذخیره شد.'
 };
 
 const en: Record<string, string> = {
@@ -436,11 +441,11 @@ const en: Record<string, string> = {
   'meeting.reportNoMatch': 'No meeting matches this filter.',
   'meeting.actionOwner': 'Owner: {name}',
   'meeting.templateExport': 'Minutes template',
-  'meeting.templateFilter': 'Excel file',
-  'meeting.templateHint': 'Excel template for the secretary to fill (selected meetings or all meetings)',
+  'meeting.templateFilter': 'HTML file',
+  'meeting.templateHint': 'Offline HTML form for the secretary to fill (selected meetings or all meetings)',
   'meeting.templateExported': 'Minutes template saved to {path}.',
   'meeting.minutesImport': 'Import minutes',
-  'meeting.importFilter': 'Excel or CSV file',
+  'meeting.importFilter': 'Minutes file (JSON, Excel or CSV)',
   'meeting.importHint': 'Read the secretary’s filled workbook and add it to the minutes and decisions',
   'meeting.importPreviewTitle': 'Import minutes',
   'meeting.importPreviewBody': '{meetings} meetings will be updated · {created} new items · {updated} items edited · {skipped} rows skipped',
@@ -448,7 +453,12 @@ const en: Record<string, string> = {
   'meeting.importConfirm': 'Import and save',
   'meeting.importing': 'Saving…',
   'meeting.imported': '{meetings} meetings updated · {created} new items · {updated} items edited.',
-  'meeting.importFailed': 'Could not import the minutes.'
+  'meeting.importFailed': 'Could not import the minutes.',
+  'meeting.reportWeekly': 'Weekly report (HTML)',
+  'meeting.reportFilterHtml': 'HTML file',
+  'meeting.reportFrom': 'From',
+  'meeting.reportTo': 'To',
+  'meeting.reportHtmlExported': 'Weekly report saved to {path}.'
 };
 
 export const workspace: Record<Language, Record<string, string>> = {

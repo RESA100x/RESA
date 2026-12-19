@@ -186,6 +186,7 @@ export const tauriNowlyRepository: NowlyRepository = {
   deleteMeetings: (ids) => moduleWrite('meetings-changed', invoke('delete_meetings', { ids })),
   exportMeeting: (id, path) => invoke('export_meeting', { id, path }),
   exportMeetingTemplate: (path, ids) => invoke('export_meeting_template', { path, ids }),
+  exportMeetingMinutesForm: (path, ids) => invoke('export_meeting_minutes_form', { path, ids }),
   importMeetingMinutes: (path, commit) =>
     commit
       ? moduleWrite('meetings-changed', invoke('import_meeting_minutes', { path, commit }))
@@ -201,6 +202,7 @@ export const tauriNowlyRepository: NowlyRepository = {
   meetingAgendaSuggestions: (seriesId, meetingId) => invoke('meeting_agenda_suggestions', { seriesId, meetingId }),
   meetingReport: () => invoke('meeting_report'),
   exportMeetingReport: (path) => invoke('export_meeting_report', { path }),
+  exportMeetingReportHtml: (path, from, to) => invoke('export_meeting_report_html', { path, from, to }),
   promoteMeetingItemToNextAgenda: (itemId) =>
     moduleWrite('meetings-changed', invoke('promote_meeting_item_to_next_agenda', { itemId })),
   listContacts: () => invoke<Contact[]>('list_contacts').then((rows) => rows.map(contactRow)),

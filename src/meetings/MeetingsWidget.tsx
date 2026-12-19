@@ -16,6 +16,7 @@ import { useMemo, useRef, useState } from 'react';
 import { open as openDialog, save } from '@tauri-apps/plugin-dialog';
 import { Dialog } from '../components/Dialog';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { DatePicker } from '../components/DatePicker';
 import { formatNumber, t } from '../i18n';
 import { useCurrentTime } from '../app/useCurrentTime';
 import { formatIsoDisplay } from '../lib/calendar-system';
@@ -32,6 +33,7 @@ import {
   collectActions,
   isActionOverdue,
   isUpcoming,
+  localDate,
   meetingDate,
   meetingDay,
   meetingStatusLabel,
@@ -67,11 +69,13 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
     exportActions,
     exportSchedule,
     exportReport,
-    exportTemplate,
+    exportMinutesForm,
+    exportReportHtml,
     importMinutes,
     deleteMeetings,
     generateOccurrences,
     canTransfer,
+    canReportHtml,
     canManageSeries
   } = useMeetings();
   const now = useCurrentTime();
@@ -80,6 +84,10 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
   const [tab, setTab] = useState<Tab>('meetings');
   const [actionFilter, setActionFilter] = useState<ActionFilter>('open');
   const [reportFilter, setReportFilter] = useState<ReportFilter>('all');
+  const [reportFrom, setReportFrom] = useState(() => localDate(new Date(Date.now() - 6 * 24 * 60 * 60 * 1000)));
+  const [reportTo, setReportTo] = useState(() => localDate(new Date()));
+  const [openReportPicker, setOpenReportPicker] = useState<'from' | 'to' | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
   const [ownerFilter, setOwnerFilter] = useState('');
   const [editing, setEditing] = useState<{ id: string | null } | null>(null);
   const [editingSeries, setEditingSeries] = useState<{ id: string | null } | null>(null);
@@ -301,13 +309,13 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
   async function runTemplate(ids: string[]) {
     setNote('');
     const path = await save({
-      defaultPath: ids.length === 1 ? 'meeting-minutes-template.xlsx' : 'meeting-minutes-templates.xlsx',
-      filters: [{ name: t('meeting.templateFilter'), extensions: ['xlsx'] }]
+      defaultPath: ids.length === 1 ? 'meeting-minutes-form.html' : 'meeting-minutes-forms.html',
+      filters: [{ name: t('meeting.templateFilter'), extensions: ['html'] }]
     }).catch(() => null);
     if (!path) return;
     setTransferBusy('template');
     try {
-      const summary = await exportTemplate(ids, path);
+      const summary = await exportMinutesForm(ids, path);
       setNote(t('meeting.templateExported', { path: summary.path }));
     } catch (reason) {
       setNote(errorText(reason));
@@ -316,11 +324,29 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
     }
   }
 
+  async function runReportHtml() {
+    setNote('');
+    const path = await save({
+      defaultPath: `meeting-report-${reportFrom}.html`,
+      filters: [{ name: t('meeting.reportFilterHtml'), extensions: ['html'] }]
+    }).catch(() => null);
+    if (!path) return;
+    setReportBusy(true);
+    try {
+      const summary = await exportReportHtml(path, reportFrom, reportTo);
+      setNote(t('meeting.reportHtmlExported', { path: summary.path }));
+    } catch (reason) {
+      setNote(errorText(reason));
+    } finally {
+      setReportBusy(false);
+    }
+  }
+
   async function chooseImport() {
     setNote('');
     const picked = await openDialog({
       multiple: false,
-      filters: [{ name: t('meeting.importFilter'), extensions: ['xlsx', 'csv'] }]
+      filters: [{ name: t('meeting.importFilter'), extensions: ['json', 'xlsx', 'csv'] }]
     }).catch(() => null);
     if (typeof picked !== 'string') return;
     setTransferBusy('import');
@@ -702,6 +728,37 @@ export function MeetingsWidget({ readOnly = false, mobile = false }: { readOnly?
                 done: formatNumber(totals.done)
               })}
             </p>
+            {canReportHtml ? (
+              <div className="meetings-report-range">
+                <DatePicker
+                  id="meeting-report-from"
+                  label={t('meeting.reportFrom')}
+                  hideLabel
+                  value={reportFrom}
+                  open={openReportPicker === 'from'}
+                  onOpenChange={(next) => setOpenReportPicker(next ? 'from' : null)}
+                  onChange={setReportFrom}
+                />
+                <DatePicker
+                  id="meeting-report-to"
+                  label={t('meeting.reportTo')}
+                  hideLabel
+                  value={reportTo}
+                  open={openReportPicker === 'to'}
+                  onOpenChange={(next) => setOpenReportPicker(next ? 'to' : null)}
+                  onChange={setReportTo}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={reportBusy}
+                  onClick={() => void runReportHtml()}
+                >
+                  <Download aria-hidden="true" />
+                  {t('meeting.reportWeekly')}
+                </button>
+              </div>
+            ) : null}
             <button type="button" className="btn btn-sm" onClick={() => void runExport('report')}>
               <Download aria-hidden="true" />
               {t('meeting.exportReport')}
